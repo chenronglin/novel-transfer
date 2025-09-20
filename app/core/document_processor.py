@@ -42,10 +42,10 @@ class DocumentProcessor:
             raise ValueError(f"项目 {project_id} 不存在")
 
         # 构建文档文件的完整路径
-        if not project.document_file:
+        document_path = project.document_file_absolute_path
+        if not document_path:
             raise ValueError("项目未上传文档文件")
 
-        document_path = Path(project.document_file)
         if not document_path.exists():
             raise ValueError(f"文档文件不存在: {document_path}")
 
@@ -66,12 +66,13 @@ class DocumentProcessor:
             ValueError: 文档读取失败
         """
         from app.models import Project
-        from pathlib import Path
 
         # 如果未提供文档路径，则获取
         if document_path is None:
             project = await Project.get(id=project_id)
-            document_path = Path(project.document_file)
+            document_path = project.document_file_absolute_path
+            if not document_path:
+                raise ValueError("项目未上传文档文件")
 
         file_extension = document_path.suffix.lower()
 

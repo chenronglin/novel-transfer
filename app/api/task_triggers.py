@@ -1,6 +1,5 @@
 """异步任务触发API接口"""
 
-from pathlib import Path
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, status
@@ -128,7 +127,8 @@ async def trigger_document_process(payload: DocumentProcessRequest):
     if not await _ensure_no_active_task(payload.project_id, TaskType.DOCUMENT_PROCESSING):
         return error_response("TASK_ALREADY_RUNNING", "文档处理任务正在运行")
 
-    if not project.document_file or not Path(project.document_file).exists():
+    document_path = project.document_file_absolute_path
+    if not document_path or not document_path.exists():
         return error_response("FILE_NOT_FOUND", "原始文档不存在")
 
     task = await _create_task(payload.project_id, TaskType.DOCUMENT_PROCESSING, {"project_id": payload.project_id})

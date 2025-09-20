@@ -2,7 +2,13 @@
 项目模型
 """
 
+from pathlib import Path
+from typing import Optional
+
 from tortoise import fields
+
+from app.config import settings
+
 from .base import BaseModel
 from .chapter import Chapter
 from .character import Character
@@ -52,3 +58,22 @@ class Project(BaseModel):
 
     class Meta:
         table = "projects"
+
+    @property
+    def document_file_absolute_path(self) -> Optional[Path]:
+        """将数据库中的相对路径转换为绝对路径"""
+        if not self.document_file:
+            return None
+
+        raw_path = self.document_file.strip()
+        if not raw_path:
+            return None
+
+        prefix = "/profile"
+        if raw_path.startswith(prefix):
+            suffix = raw_path[len(prefix) :].lstrip("/")
+            if not suffix:
+                return Path(settings.ruoyi_upload_path)
+            return Path(settings.ruoyi_upload_path) / suffix
+
+        return Path(raw_path)
