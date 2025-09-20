@@ -75,13 +75,6 @@ class EnglishToMultilingualRequest(BaseModel):
     options: TranslationOptions = Field(default_factory=TranslationOptions, description="翻译参数")
 
 
-class BatchMultilingualRequest(BaseModel):
-    project_id: str = Field(..., description="项目ID")
-    chapter_ids: List[int] = Field(..., description="章节ID列表")
-    target_languages: List[str] = Field(..., description="目标语言列表")
-    options: TranslationOptions = Field(default_factory=TranslationOptions, description="翻译参数")
-
-
 class ExportTaskMetadata(BaseModel):
     target_languages: List[str] = Field(..., description="导出语言列表")
     output_dir: Optional[str] = Field("storage/exports", description="导出目录")
@@ -305,34 +298,6 @@ async def trigger_english_to_multilingual(payload: EnglishToMultilingualRequest)
 
     task_data = await _start_multilingual_task(project, payload.chapter_ids, payload.target_language, payload.options)
     return success_response(data=task_data)
-
-
-@router.post("/tasks/translate/batch-multilingual")
-async def trigger_batch_multilingual(payload: BatchMultilingualRequest):
-    if not payload.target_languages:
-        return error_response("UNSUPPORTED_LANGUAGE", "目标语言列表不能为空")
-
-    project = await _get_project(payload.project_id)
-    if not project:
-        return error_response("PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-    if project.status not in _allowed_status_for_multilingual(project):
-        return error_response("INVALID_PROJECT_STATUS", "项目状态不允许运行多语种翻译")
-
-    started_tasks: List[Dict[str, object]] = []
-    for language in payload.target_languages:
-        # 跳过已经存在的同语言任务
-        if not await _ensure_no_active_task(project.id, TaskType.MULTILINGUAL_TRANSLATION, {"target_language": language}):
-            started_tasks.append({
-                "target_language": language,
-                "error": "TASK_ALREADY_RUNNING",
-            })
-            continue
-
-        task_info = await _start_multilingual_task(project, payload.chapter_ids, language, payload.options)
-        started_tasks.append(task_info)
-
-    return success_response(data={"tasks": started_tasks}, message="批量多语种翻译任务已启动")
 
 
 @router.post("/tasks/export/translations")
