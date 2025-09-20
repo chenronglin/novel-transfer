@@ -1,0 +1,54 @@
+"""
+项目模型
+"""
+
+from tortoise import fields
+from .base import BaseModel
+from .chapter import Chapter
+from .character import Character
+from .rule import Rule
+from .task import Task
+from .terminology import Terminology
+
+
+class Project(BaseModel):
+    """
+    项目表
+    存储翻译项目的基本信息、状态和文档信息
+    """
+
+    # 主键字段 - 使用VARCHAR(50)存储UUID字符串
+    id = fields.CharField(max_length=50, pk=True, description="项目ID (UUID)")
+
+    # 基本信息字段
+    name = fields.CharField(max_length=200, description="项目名称")
+    author = fields.CharField(max_length=100, null=True, description="作者")
+    genre = fields.CharField(max_length=100, description="小说类型（狼人文、霸总文、黑帮文 等）")
+    description = fields.TextField(null=True, description="项目描述")
+
+    # 状态字段
+    status = fields.CharField(max_length=50, description="项目状态")
+
+    # 语言相关字段
+    source_language = fields.CharField(max_length=10, default="zh", description="源语言")
+    target_languages = fields.JSONField(description="目标语言列表")
+
+    # 文档相关字段
+    document_file = fields.CharField(max_length=500, null=True, description="文档文件位置")
+    word_count = fields.IntField(null=True, description="文档总字数")
+    chapter_count = fields.IntField(null=True, description="章节总数")
+
+    # 其他字段
+    world_views = fields.JSONField(null=True, description="小说世界观")
+    notes = fields.TextField(null=True, description="备注信息")
+
+    # 关联关系
+    # 一对多关系
+    chapters: fields.ReverseRelation["Chapter"]
+    characters: fields.ReverseRelation["Character"]
+    terminologies: fields.ReverseRelation["Terminology"]
+    rules: fields.ReverseRelation["Rule"]
+    tasks: fields.ReverseRelation["Task"]
+
+    class Meta:
+        table = "projects"

@@ -1,0 +1,11 @@
+.DS_Store
+.claude
+.venv
+.env
+**/__pycache__/
+storage/*
+.ruff_cache
+logs/*
+*.pid
+database/novel.db*
+.trae
