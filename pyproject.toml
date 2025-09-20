@@ -10,6 +10,7 @@ dependencies = [
     "pydantic-settings>=2.10.1",
     "python-docx>=1.2.0",
     "redis>=6.4.0",
+    "requests>=2.32.5",
     "tortoise-orm[aiomysql]>=0.25.1",
     "uvicorn[standard]>=0.35.0",
 ]
