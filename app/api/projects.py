@@ -32,6 +32,7 @@ def _serialize_project(project: Project) -> Dict[str, Any]:
         "updated_at": project.updated_at,
     }
 
+
 router = APIRouter(prefix="/projects", tags=["项目管理"])
 
 
@@ -85,7 +86,11 @@ async def create_project(payload: ProjectCreateRequest):
         notes=payload.notes,
     )
 
-    return success_response(data=_serialize_project(project), message="项目创建成功", status_code=status.HTTP_201_CREATED)
+    return success_response(
+        data=_serialize_project(project),
+        message="项目创建成功",
+        status_code=status.HTTP_201_CREATED,
+    )
 
 
 @router.get("")
@@ -110,6 +115,9 @@ async def list_projects(
         {
             "id": project.id,
             "name": project.name,
+            "author": project.author,
+            "genre": project.genre,
+            "source_language": project.source_language,
             "status": project.status,
             "created_at": project.created_at,
         }
@@ -131,7 +139,9 @@ async def get_project_detail(project_id: str):
     """获取项目详情"""
     project = await Project.get_or_none(id=project_id)
     if not project:
-        return error_response("PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND)
+        return error_response(
+            "PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND
+        )
 
     return success_response(data=_serialize_project(project))
 
@@ -141,7 +151,9 @@ async def update_project(project_id: str, payload: ProjectUpdateRequest):
     """更新项目信息"""
     project = await Project.get_or_none(id=project_id)
     if not project:
-        return error_response("PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND)
+        return error_response(
+            "PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND
+        )
 
     update_data = payload.model_dump(exclude_unset=True)
 
@@ -177,7 +189,9 @@ async def delete_project(project_id: str):
     """删除项目"""
     project = await Project.get_or_none(id=project_id)
     if not project:
-        return error_response("PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND)
+        return error_response(
+            "PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND
+        )
 
     await project.delete()
     return success_response(message="项目已删除")
