@@ -5,7 +5,7 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, status
 from pydantic import BaseModel, Field
 
-from app.models import Project, Task
+from app.models import Chapter, Project, Task
 from app.models.enums import ProjectStatus, TaskStatus, TaskType
 from app.tasks.novel_tasks import (
     export_translations_to_word,
@@ -181,6 +181,13 @@ async def trigger_chapter_extraction(payload: ChapterExtractionRequest):
         **payload.metadata.model_dump(exclude_none=True),
     }
     chapter_ids = metadata.get("chapter_ids") or []
+    if not chapter_ids:
+        chapter_ids = list(
+            await Chapter.filter(project_id=payload.project_id)
+            .order_by("chapter_number")
+            .values_list("id", flat=True)
+        )
+        metadata["chapter_ids"] = chapter_ids
     task = await _create_task(payload.project_id, TaskType.CHAPTER_SUMMARY_AND_CHARACTERS_EXTRACTION, metadata)
     celery_result = extract_chapters.delay(task.id)
 
