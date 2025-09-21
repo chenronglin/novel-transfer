@@ -36,6 +36,17 @@ class Chapter(BaseModel):
     class Meta:
         table = "chapters"
 
+    async def fetch_translated_languages(self) -> list[str]:
+        """获取已完成翻译的语种列表"""
+        translations = await Translation.filter(
+            chapter_id=self.id,
+            status="completed",
+        ).values_list("target_language", flat=True)
+        languages = sorted({language for language in translations if language})
+        # 缓存结果以便后续使用
+        self.translated_languages = languages  # type: ignore[attr-defined]
+        return languages
+
     async def get_context_prompt(self) -> str:
         """
         构建完整的翻译上下文提示词

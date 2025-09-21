@@ -25,7 +25,9 @@ def with_db_connection(func):
     @wraps(func)
     async def wrapper(*args, **kwargs):
         # 初始化数据库连接
-        await Tortoise.init(db_url=settings.database_url, modules={"models": ["app.models"]})
+        await Tortoise.init(
+            db_url=settings.database_url, modules={"models": ["app.models"]}
+        )
         try:
             return await func(*args, **kwargs)
         finally:
@@ -158,7 +160,12 @@ async def extract_worldview(self, db_task_id: int) -> Dict[str, Any]:
             progress_callback=progress_callback,
         )
 
-        return {"success": True, "message": "世界观提取完成", "project_id": project_id, "extraction_result": result}
+        return {
+            "success": True,
+            "message": "世界观提取完成",
+            "project_id": project_id,
+            "extraction_result": result,
+        }
 
     except Exception as e:
         logger.error(f"世界观提取失败: {str(e)}")
@@ -216,7 +223,15 @@ async def extract_chapters(self, db_task_id: int) -> Dict[str, Any]:
         )
 
         # 返回处理结果
-        return {"success": True, "message": "章节摘要和角色提取完成", "project_id": project_id, "processed_chapters": result.get("processed_chapters", 0), "extracted_characters": result.get("extracted_characters", 0), "extracted_terminologies": result.get("extracted_terminologies", 0), "extraction_result": result}
+        return {
+            "success": True,
+            "message": "章节摘要和角色提取完成",
+            "project_id": project_id,
+            "processed_chapters": result.get("processed_chapters", 0),
+            "extracted_characters": result.get("extracted_characters", 0),
+            "extracted_terminologies": result.get("extracted_terminologies", 0),
+            "extraction_result": result,
+        }
 
     except Exception as e:
         logger.error(f"章节提取失败: {str(e)}")
@@ -311,7 +326,9 @@ async def translate_chapter_to_english(
 
     # 验证项目状态 - 必须是知识库已审核通过
     if project.status != ProjectStatus.KNOWLEDGE_APPROVED.value:
-        raise ValueError(f"项目状态为 {project.status}，只有知识库审核通过后才能启动翻译")
+        raise ValueError(
+            f"项目状态为 {project.status}，只有知识库审核通过后才能启动翻译"
+        )
 
     # 验证章节存在并检查内容
     chapters = []
@@ -336,35 +353,64 @@ async def translate_chapter_to_english(
     try:
         # 批量翻译处理，按章节顺序处理
         for index, chapter in enumerate(chapters):
-            chapter_progress_base = 10 + (index * 80 // total_chapters)  # 分配80%进度给翻译
+            chapter_progress_base = 10 + (
+                index * 80 // total_chapters
+            )  # 分配80%进度给翻译
 
-            self.update_progress(chapter_progress_base, f"正在翻译第 {chapter.chapter_number} 章 ({index + 1}/{total_chapters})...")
+            self.update_progress(
+                chapter_progress_base,
+                f"正在翻译第 {chapter.chapter_number} 章 ({index + 1}/{total_chapters})...",
+            )
 
             try:
                 # 调用核心翻译逻辑（单章节）
-                translation_result = await translator.translate_chapter(project_id=project_id, chapter_number=chapter.chapter_number, ai_model=ai_model, temperature=temperature, enable_optimization=enable_optimization)
+                translation_result = await translator.translate_chapter(
+                    project_id=project_id,
+                    chapter_number=chapter.chapter_number,
+                    ai_model=ai_model,
+                    temperature=temperature,
+                    enable_optimization=enable_optimization,
+                )
 
                 # 记录成功的翻译
-                chapter_result = {"chapter_id": chapter.id, "chapter_number": chapter.chapter_number, "success": True, "translation_result": translation_result}
+                chapter_result = {
+                    "chapter_id": chapter.id,
+                    "chapter_number": chapter.chapter_number,
+                    "success": True,
+                    "translation_result": translation_result,
+                }
                 translation_results.append(chapter_result)
                 successful_chapters.append(chapter.chapter_number)
 
                 logger.info(f"章节 {chapter.chapter_number} 翻译完成")
 
             except Exception as chapter_error:
-                logger.error(f"章节 {chapter.chapter_number} 翻译失败: {str(chapter_error)}")
+                logger.error(
+                    f"章节 {chapter.chapter_number} 翻译失败: {str(chapter_error)}"
+                )
 
                 # 记录失败的翻译
-                chapter_result = {"chapter_id": chapter.id, "chapter_number": chapter.chapter_number, "success": False, "error": str(chapter_error)}
+                chapter_result = {
+                    "chapter_id": chapter.id,
+                    "chapter_number": chapter.chapter_number,
+                    "success": False,
+                    "error": str(chapter_error),
+                }
                 translation_results.append(chapter_result)
                 failed_chapters.append(chapter.chapter_number)
 
         # 更新最终进度
         self.update_progress(95, "正在汇总翻译结果...")
-        self.update_progress(100, f"批量翻译完成，成功: {len(successful_chapters)}/{total_chapters}")
+        self.update_progress(
+            100, f"批量翻译完成，成功: {len(successful_chapters)}/{total_chapters}"
+        )
 
         # 计算统计信息
-        total_words = sum(len(result["translation_result"].get("final_translation", "")) for result in translation_results if result["success"])
+        total_words = sum(
+            len(result["translation_result"].get("final_translation", ""))
+            for result in translation_results
+            if result["success"]
+        )
 
         # 返回批量处理结果
         return {
@@ -372,9 +418,17 @@ async def translate_chapter_to_english(
             "message": f"批量翻译完成，成功: {len(successful_chapters)}/{total_chapters}",
             "project_id": project_id,
             "target_language": "en",
-            "batch_summary": {"total_chapters": total_chapters, "successful_count": len(successful_chapters), "failed_count": len(failed_chapters), "success_rate": round((len(successful_chapters) / total_chapters * 100), 2)},
+            "batch_summary": {
+                "total_chapters": total_chapters,
+                "successful_count": len(successful_chapters),
+                "failed_count": len(failed_chapters),
+                "success_rate": round(
+                    (len(successful_chapters) / total_chapters * 100), 2
+                ),
+            },
             "successful_chapters": successful_chapters,
             "failed_chapters": failed_chapters,
+            "total_words": total_words,
         }
 
     except Exception as e:
@@ -410,7 +464,7 @@ async def translate_chapter_to_multilingual(
         Dict: 翻译结果
     """
     from app.core.english_to_multilingual_translator import translator
-    from app.models import Task, Project, Chapter, Translation
+    from app.models import Task, Project, Chapter
     from app.models.enums import ProjectStatus, TaskType, TaskStatus
 
     logger.info(f"开始英文到小语种语言翻译，项目ID: {project_id}")
@@ -504,9 +558,13 @@ async def translate_chapter_to_multilingual(
             # 对于英文项目，直接使用 original_text 作为英文源文本
             english_text = chapter.original_text
             if not english_text or not english_text.strip():
-                raise ValueError(f"章节 {chapter_id} 的英文内容为空，无法进行多语言翻译")
+                raise ValueError(
+                    f"章节 {chapter_id} 的英文内容为空，无法进行多语言翻译"
+                )
 
-            chapters_with_english.append({"chapter": chapter, "english_text": english_text})
+            chapters_with_english.append(
+                {"chapter": chapter, "english_text": english_text}
+            )
 
         except ValueError as ve:
             if "英文内容为空" in str(ve):
@@ -515,19 +573,23 @@ async def translate_chapter_to_multilingual(
                 raise ValueError(f"无效的章节ID格式: {chapter_id}")
             else:
                 raise ValueError(f"项目 {project_id} 中不存在章节 {chapter_id}")
-        except Exception as e:
+        except Exception:
             raise ValueError(f"项目 {project_id} 中不存在章节 {chapter_id}")
 
     # 验证目标语言
     supported_languages = {"de", "fr", "it", "es", "pt"}
     if target_language not in supported_languages:
-        raise ValueError(f"不支持的目标语言：{target_language}，支持的语言：{sorted(list(supported_languages))}")
+        raise ValueError(
+            f"不支持的目标语言：{target_language}，支持的语言：{sorted(list(supported_languages))}"
+        )
 
     # 更新进度：开始翻译准备
     total_chapters = len(chapters_with_english)
     total_tasks = total_chapters  # 总任务数 = 章节数 (只有一种语言)
 
-    self.update_progress(10, f"正在准备 {total_chapters} 个章节到 {target_language} 的翻译...")
+    self.update_progress(
+        10, f"正在准备 {total_chapters} 个章节到 {target_language} 的翻译..."
+    )
 
     # 存储翻译结果
     batch_translation_results = []
@@ -535,7 +597,13 @@ async def translate_chapter_to_multilingual(
     batch_failed_translations = []
 
     # 语言名称映射
-    language_names = {"de": "德语", "fr": "法语", "it": "意大利语", "es": "西班牙语", "pt": "葡萄牙语"}
+    language_names = {
+        "de": "德语",
+        "fr": "法语",
+        "it": "意大利语",
+        "es": "西班牙语",
+        "pt": "葡萄牙语",
+    }
     language_name = language_names.get(target_language, target_language)
 
     try:
@@ -544,15 +612,31 @@ async def translate_chapter_to_multilingual(
             chapter = chapter_data["chapter"]
             english_text = chapter_data["english_text"]
 
-            chapter_result = {"chapter_id": chapter.id, "chapter_number": chapter.chapter_number, "translation": {}}
+            chapter_result = {
+                "chapter_id": chapter.id,
+                "chapter_number": chapter.chapter_number,
+                "translation": {},
+            }
 
-            current_progress = 15 + (chapter_index * 75 // total_chapters)  # 分配75%进度给翻译任务
+            current_progress = 15 + (
+                chapter_index * 75 // total_chapters
+            )  # 分配75%进度给翻译任务
 
-            self.update_progress(current_progress, f"正在翻译章节 {chapter.chapter_number} 到{language_name}... ({chapter_index + 1}/{total_chapters})")
+            self.update_progress(
+                current_progress,
+                f"正在翻译章节 {chapter.chapter_number} 到{language_name}... ({chapter_index + 1}/{total_chapters})",
+            )
 
             try:
                 # 调用核心翻译逻辑
-                translation_result = await translator.translate_chapter(project_id=project_id, chapter_number=chapter.chapter_number, target_language=target_language, ai_model=ai_model, temperature=temperature, enable_optimization=enable_optimization)
+                translation_result = await translator.translate_chapter(
+                    project_id=project_id,
+                    chapter_number=chapter.chapter_number,
+                    target_language=target_language,
+                    ai_model=ai_model,
+                    temperature=temperature,
+                    enable_optimization=enable_optimization,
+                )
 
                 # 统计翻译信息
                 final_translation = translation_result.get("final_translation", "")
@@ -563,30 +647,75 @@ async def translate_chapter_to_multilingual(
                     "language": target_language,
                     "language_name": language_name,
                     "final_translation": final_translation,
-                    "translation_stages": {"first_round": bool(translation_result.get("first_translation")), "optimization": has_optimization},
-                    "text_statistics": {"source_length": len(english_text), "target_length": len(final_translation), "length_ratio": round(len(final_translation) / len(english_text), 2) if len(english_text) > 0 else 0},
+                    "translation_stages": {
+                        "first_round": bool(
+                            translation_result.get("first_translation")
+                        ),
+                        "optimization": has_optimization,
+                    },
+                    "text_statistics": {
+                        "source_length": len(english_text),
+                        "target_length": len(final_translation),
+                        "length_ratio": (
+                            round(len(final_translation) / len(english_text), 2)
+                            if len(english_text) > 0
+                            else 0
+                        ),
+                    },
                 }
 
-                batch_successful_translations.append({"chapter_id": chapter.id, "chapter_number": chapter.chapter_number, "language": target_language, "language_name": language_name, "translation_length": len(final_translation)})
+                batch_successful_translations.append(
+                    {
+                        "chapter_id": chapter.id,
+                        "chapter_number": chapter.chapter_number,
+                        "language": target_language,
+                        "language_name": language_name,
+                        "translation_length": len(final_translation),
+                    }
+                )
 
-                logger.info(f"章节 {chapter.chapter_number} 翻译到{language_name}成功，长度: {len(final_translation)}")
+                logger.info(
+                    f"章节 {chapter.chapter_number} 翻译到{language_name}成功，长度: {len(final_translation)}"
+                )
 
             except Exception as translation_error:
-                logger.error(f"章节 {chapter.chapter_number} 翻译到{language_name}失败: {str(translation_error)}")
+                logger.error(
+                    f"章节 {chapter.chapter_number} 翻译到{language_name}失败: {str(translation_error)}"
+                )
 
-                chapter_result["translation"] = {"success": False, "language": target_language, "language_name": language_name, "error": str(translation_error)}
+                chapter_result["translation"] = {
+                    "success": False,
+                    "language": target_language,
+                    "language_name": language_name,
+                    "error": str(translation_error),
+                }
 
-                batch_failed_translations.append({"chapter_id": chapter.id, "chapter_number": chapter.chapter_number, "language": target_language, "language_name": language_name, "error": str(translation_error)})
+                batch_failed_translations.append(
+                    {
+                        "chapter_id": chapter.id,
+                        "chapter_number": chapter.chapter_number,
+                        "language": target_language,
+                        "language_name": language_name,
+                        "error": str(translation_error),
+                    }
+                )
 
             # 将当前章节的翻译结果添加到批量结果中
             batch_translation_results.append(chapter_result)
 
         # 更新最终进度
         self.update_progress(95, "正在汇总翻译结果...")
-        self.update_progress(100, f"单语种翻译完成，成功: {len(batch_successful_translations)}/{total_tasks}")
+        self.update_progress(
+            100,
+            f"单语种翻译完成，成功: {len(batch_successful_translations)}/{total_tasks}",
+        )
 
         # 计算成功率
-        success_rate = (len(batch_successful_translations) / total_tasks * 100) if total_tasks > 0 else 0
+        success_rate = (
+            (len(batch_successful_translations) / total_tasks * 100)
+            if total_tasks > 0
+            else 0
+        )
 
         # 返回处理结果
         return {
@@ -595,10 +724,19 @@ async def translate_chapter_to_multilingual(
             "project_id": project_id,
             "source_language": "en",
             "target_language": target_language,
-            "batch_summary": {"total_chapters": total_chapters, "total_tasks": total_tasks, "successful_count": len(batch_successful_translations), "failed_count": len(batch_failed_translations), "success_rate": round(success_rate, 2)},
+            "batch_summary": {
+                "total_chapters": total_chapters,
+                "total_tasks": total_tasks,
+                "successful_count": len(batch_successful_translations),
+                "failed_count": len(batch_failed_translations),
+                "success_rate": round(success_rate, 2),
+            },
             "successful_translations": batch_successful_translations,
             "failed_translations": batch_failed_translations,
-            "translation_options": {"ai_model": ai_model, "enable_optimization": enable_optimization},
+            "translation_options": {
+                "ai_model": ai_model,
+                "enable_optimization": enable_optimization,
+            },
         }
 
     except Exception as e:
@@ -658,14 +796,31 @@ async def export_translations_to_word(self, db_task_id: int) -> Dict[str, Any]:
                 self.update_progress(progress, f"正在导出 {language.upper()} 版本...")
 
                 # 调用核心导出功能
-                result = await exporter.export_project_translation(project_id=project_id, target_language=language, output_dir=output_dir)
+                result = await exporter.export_project_translation(
+                    project_id=project_id,
+                    target_language=language,
+                    output_dir=output_dir,
+                )
 
                 if result.success:
-                    successful_exports.append({"language": language, "file_path": result.output_path, "chapters": result.translated_chapters, "file_size": result.metadata.get("file_size", 0)})
-                    logger.info(f"{language.upper()} 版本导出成功: {result.output_path}")
+                    successful_exports.append(
+                        {
+                            "language": language,
+                            "file_path": result.output_path,
+                            "chapters": result.translated_chapters,
+                            "file_size": result.metadata.get("file_size", 0),
+                        }
+                    )
+                    logger.info(
+                        f"{language.upper()} 版本导出成功: {result.output_path}"
+                    )
                 else:
-                    failed_exports.append({"language": language, "error": result.error_message})
-                    logger.error(f"{language.upper()} 版本导出失败: {result.error_message}")
+                    failed_exports.append(
+                        {"language": language, "error": result.error_message}
+                    )
+                    logger.error(
+                        f"{language.upper()} 版本导出失败: {result.error_message}"
+                    )
 
                 export_results.append(result)
 
@@ -674,13 +829,20 @@ async def export_translations_to_word(self, db_task_id: int) -> Dict[str, Any]:
                 logger.error(f"{language.upper()} 版本导出异常: {str(e)}")
 
         self.update_progress(90, "正在汇总导出结果...")
-        self.update_progress(100, f"Word文档导出完成，成功: {len(successful_exports)}/{len(target_languages)}")
+        self.update_progress(
+            100,
+            f"Word文档导出完成，成功: {len(successful_exports)}/{len(target_languages)}",
+        )
 
         return {
             "success": len(failed_exports) == 0,
             "message": f"Word文档导出完成，成功: {len(successful_exports)}/{len(target_languages)}",
             "project_id": project_id,
-            "export_summary": {"total_languages": len(target_languages), "successful_count": len(successful_exports), "failed_count": len(failed_exports)},
+            "export_summary": {
+                "total_languages": len(target_languages),
+                "successful_count": len(successful_exports),
+                "failed_count": len(failed_exports),
+            },
             "successful_exports": successful_exports,
             "failed_exports": failed_exports,
         }
@@ -715,7 +877,13 @@ def knowledge_tasks_extract_worldview(project_id: str, options: Dict[str, Any]) 
             task_type=TaskType.WORLDVIEW_EXTRACTION.value,
             status=TaskStatus.PENDING.value,
             progress=0.0,
-            metadata={"project_id": project_id, "ai_model": options.get("ai_model", "gpt-5-mini"), "temperature": options.get("temperature", 0.3), "force_re_extract": options.get("force_re_extract", False), "cache_enabled": options.get("cache_enabled", True)},
+            metadata={
+                "project_id": project_id,
+                "ai_model": options.get("ai_model", "gpt-5-mini"),
+                "temperature": options.get("temperature", 0.3),
+                "force_re_extract": options.get("force_re_extract", False),
+                "cache_enabled": options.get("cache_enabled", True),
+            },
         )
         return task.id
 
@@ -732,7 +900,9 @@ def knowledge_tasks_extract_worldview(project_id: str, options: Dict[str, Any]) 
     return celery_result.id
 
 
-def knowledge_tasks_extract_chapter_summary(project_id: str, options: Dict[str, Any]) -> str:
+def knowledge_tasks_extract_chapter_summary(
+    project_id: str, options: Dict[str, Any]
+) -> str:
     """
     便利函数：启动章节摘要和角色提取任务
 
@@ -779,7 +949,9 @@ def knowledge_tasks_extract_chapter_summary(project_id: str, options: Dict[str, 
     return celery_result.id
 
 
-def translation_tasks_chinese_to_english(project_id: str, chapter_ids: List[str], options: Dict[str, Any]) -> str:
+def translation_tasks_chinese_to_english(
+    project_id: str, chapter_ids: List[str], options: Dict[str, Any]
+) -> str:
     """
     便利函数：启动中翻英翻译任务
 
@@ -796,7 +968,12 @@ def translation_tasks_chinese_to_english(project_id: str, chapter_ids: List[str]
     return celery_result.id
 
 
-def translation_tasks_english_to_multilingual(project_id: str, chapter_ids: List[str], target_language: str, options: Dict[str, Any]) -> str:
+def translation_tasks_english_to_multilingual(
+    project_id: str,
+    chapter_ids: List[str],
+    target_language: str,
+    options: Dict[str, Any],
+) -> str:
     """
     便利函数：启动英翻多语种翻译任务
 
@@ -810,7 +987,9 @@ def translation_tasks_english_to_multilingual(project_id: str, chapter_ids: List
         str: Celery任务ID
     """
     # 直接启动Celery任务，在任务内部创建数据库记录
-    celery_result = translate_chapter_to_multilingual.delay(project_id, chapter_ids, target_language, options)
+    celery_result = translate_chapter_to_multilingual.delay(
+        project_id, chapter_ids, target_language, options
+    )
     return celery_result.id
 
 
