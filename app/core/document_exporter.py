@@ -31,6 +31,24 @@ from app.models import (
 from app.config import settings
 from tortoise import Tortoise
 
+
+async def _ensure_connection() -> bool:
+    """确保 ORM 连接已就绪并返回是否由当前调用初始化"""
+
+    if getattr(Tortoise, "_inited", False):
+        try:
+            Tortoise.get_connection("default")
+            return False
+        except KeyError:
+            # _inited 标记可能存在但连接已被清理，继续初始化
+            pass
+
+    await Tortoise.init(
+        db_url=settings.database_url,
+        modules={"models": ["app.models"]},
+    )
+    return True
+
 logger = logging.getLogger(__name__)
 
 
@@ -73,14 +91,28 @@ class DocumentExporter:
         Returns:
             ExportResult: 导出结果
         """
+        initialized_here = await _ensure_connection()
+        try:
+            return await self._export_project_translation_with_connection(
+                project_id=project_id,
+                target_language=target_language,
+                output_dir=output_dir,
+                filename=filename,
+            )
+        finally:
+            if initialized_here:
+                await Tortoise.close_connections()
+
+    async def _export_project_translation_with_connection(
+        self,
+        project_id: str,
+        target_language: str,
+        output_dir: str,
+        filename: Optional[str],
+    ) -> ExportResult:
+        """执行导出逻辑，假设数据库连接已准备就绪"""
         try:
             self.logger.info(f"Starting export for project {project_id}, language {target_language}")
-
-            # 初始化数据库连接
-            await Tortoise.init(
-                db_url=settings.database_url,
-                modules={"models": ["app.models"]},
-            )
 
             # 1. 获取项目数据
             project_data = await self._get_project_data(project_id)
@@ -108,7 +140,13 @@ class DocumentExporter:
             await self._add_translation_content(doc, translations, project_id)
 
             # 6. 保存文档
-            output_path = self._save_document(doc, project_data["project"], target_language, output_dir, filename)
+            output_path = self._save_document(
+                doc,
+                project_data["project"],
+                target_language,
+                output_dir,
+                filename,
+            )
 
             # 7. 构建结果
             result = ExportResult(
@@ -140,9 +178,6 @@ class DocumentExporter:
                 translated_chapters=0,
                 error_message=str(e),
             )
-        finally:
-            # 关闭数据库连接
-            await Tortoise.close_connections()
 
     async def _get_project_data(self, project_id: str) -> Optional[Dict[str, Any]]:
         """获取项目数据，包括基本信息和章节列表"""
@@ -310,23 +345,28 @@ class DocumentExporter:
             List[ExportResult]: 导出结果列表
         """
         results = []
+        initialized_here = await _ensure_connection()
 
-        for language in target_languages:
-            self.logger.info(f"Exporting project {project_id} to language {language}")
-            result = await self.export_project_translation(project_id=project_id, target_language=language, output_dir=output_dir)
-            results.append(result)
+        try:
+            for language in target_languages:
+                self.logger.info(f"Exporting project {project_id} to language {language}")
+                result = await self._export_project_translation_with_connection(
+                    project_id=project_id,
+                    target_language=language,
+                    output_dir=output_dir,
+                    filename=None,
+                )
+                results.append(result)
 
-        return results
+            return results
+        finally:
+            if initialized_here:
+                await Tortoise.close_connections()
 
     async def get_export_stats(self, project_id: str) -> Dict[str, Any]:
         """获取项目导出统计信息"""
+        initialized_here = await _ensure_connection()
         try:
-            # 初始化数据库连接
-            await Tortoise.init(
-                db_url=settings.database_url,
-                modules={"models": ["app.models"]},
-            )
-
             project = await Project.get_or_none(id=project_id)
             if not project:
                 return {"error": "Project not found"}
@@ -364,8 +404,8 @@ class DocumentExporter:
             self.logger.error(f"Failed to get export stats: {str(e)}")
             return {"error": str(e)}
         finally:
-            # 关闭数据库连接
-            await Tortoise.close_connections()
+            if initialized_here:
+                await Tortoise.close_connections()
 
 
 # 便捷函数
@@ -407,11 +447,7 @@ async def export_all_project_languages(project_id: str, output_dir: str = "expor
     Returns:
         List[ExportResult]: 导出结果列表
     """
-    # 初始化数据库连接
-    await Tortoise.init(
-        db_url=settings.database_url,
-        modules={"models": ["app.models"]},
-    )
+    initialized_here = await _ensure_connection()
 
     try:
         # 获取项目的所有章节
@@ -428,5 +464,5 @@ async def export_all_project_languages(project_id: str, output_dir: str = "expor
         exporter = DocumentExporter()
         return await exporter.export_multiple_languages(project_id=project_id, target_languages=target_languages, output_dir=output_dir)
     finally:
-        # 关闭数据库连接
-        await Tortoise.close_connections()
+        if initialized_here:
+            await Tortoise.close_connections()
