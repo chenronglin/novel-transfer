@@ -205,11 +205,29 @@ class DocumentProcessor:
         chapter_starts = []
 
         # 找到每个章节标记在文本中的位置
+        normalized_markers = []
+        seen_normalized = set()
+        for marker in chapter_markers:
+            marker_stripped = marker.strip()
+            if not marker_stripped:
+                continue
+            normalized_marker = self.normalize_chapter_title(marker_stripped)
+            if normalized_marker in seen_normalized:
+                continue
+            seen_normalized.add(normalized_marker)
+            normalized_markers.append((marker_stripped, normalized_marker))
+
         for i, line in enumerate(lines):
             line_stripped = line.strip()
-            for marker in chapter_markers:
-                if line_stripped.startswith(marker.strip()):
-                    chapter_starts.append((i, marker.strip()))
+            if not line_stripped:
+                continue
+
+            normalized_line = self.normalize_chapter_title(line_stripped)
+
+            for original_marker, normalized_marker in normalized_markers:
+                if normalized_line == normalized_marker:
+                    title = line_stripped or original_marker
+                    chapter_starts.append((i, title))
                     break
 
         # 如果没有找到章节起始位置，使用模式匹配
@@ -360,6 +378,21 @@ class DocumentProcessor:
         seen = set()
         found = [x for x in found if not (x in seen or seen.add(x))]
         return found
+
+    def normalize_chapter_title(self, title: str) -> str:
+        """
+        标准化章节标题，避免因格式差异导致匹配失败
+
+        Args:
+            title: 原始章节标题
+
+        Returns:
+            str: 标准化后的章节标题
+        """
+        if not title:
+            return ""
+
+        return re.sub(r"[ \t]+", " ", title.strip())
 
     def clean_format(self, text: str) -> str:
         """

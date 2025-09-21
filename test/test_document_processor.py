@@ -19,8 +19,8 @@ async def test_process_document():
     """
     测试文档处理功能
     """
-    # project_id = "7fde9d49-6971-4172-80f6-be2bc5d61ef4"
-    project_id = "da221921-78c9-4d19-a061-a8d5ff2cb550"
+    project_id = "70a60b35-862d-49aa-b979-c6e649841ec1"
+    # project_id = "da221921-78c9-4d19-a061-a8d5ff2cb550"
 
     print("=" * 60)
     print("文档处理器测试脚本")
@@ -55,7 +55,14 @@ async def test_process_document():
 
         print("🔄 已完成的处理步骤:")
         for i, step in enumerate(result["processing_steps_completed"], 1):
-            step_names = {"project_validation": "项目验证", "content_reading": "内容读取", "content_cleaning": "内容清理", "chapter_splitting": "章节切分", "database_storage": "数据库存储", "stats_calculation": "统计计算"}
+            step_names = {
+                "project_validation": "项目验证",
+                "content_reading": "内容读取",
+                "content_cleaning": "内容清理",
+                "chapter_splitting": "章节切分",
+                "database_storage": "数据库存储",
+                "stats_calculation": "统计计算",
+            }
             step_name = step_names.get(step, step)
             print(f"  {i}. {step_name}")
 
