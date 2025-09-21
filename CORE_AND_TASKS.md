@@ -67,7 +67,7 @@ async def process_document(project_id: str) -> Dict[str, Any]
 
 **核心函数**：
 ```python
-async def worldview_extraction_core(
+async def extract_worldview_core(
     project_id: str,
     ai_model: str = "gpt-5-mini",
     temperature: float = 0.3,
