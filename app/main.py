@@ -3,6 +3,8 @@
 FastAPI应用创建和配置
 """
 
+import requests
+from app.config import settings
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -48,3 +50,18 @@ async def root():
 async def health_check():
     """健康检查接口"""
     return {"status": "healthy", "database": "connected"}
+
+
+@app.get("/credits")
+async def credits_check():
+    """token余额接口"""
+    response = requests.get(
+        "https://openrouter.ai/api/v1/credits",
+        headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+    )
+    data = response.json().get("data", {})
+    return {
+        "credits": round(
+            float(data.get("total_credits", 0)) - float(data.get("total_usage", 0)), 2
+        )
+    }
