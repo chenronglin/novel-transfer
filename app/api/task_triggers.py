@@ -291,7 +291,7 @@ async def trigger_english_to_multilingual(payload: EnglishToMultilingualRequest)
         return error_response("PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND)
 
     if project.status not in _allowed_status_for_multilingual(project):
-        return error_response("INVALID_PROJECT_STATUS", "项目状态不允许运行多语种翻译")
+        return error_response("INVALID_PROJECT_STATUS", "项目状态不允许运行多语种翻译任务")
 
     if not await _ensure_no_active_task(payload.project_id, TaskType.MULTILINGUAL_TRANSLATION, {"target_language": payload.target_language}):
         return error_response("TASK_ALREADY_RUNNING", f"{payload.target_language} 翻译任务正在运行")

@@ -74,6 +74,28 @@ class ProjectApiTestCase(unittest.TestCase):
         after_delete = response.json()
         self.assertEqual(after_delete["data"]["total"], 0)
 
+    def test_update_project_invalid_status(self) -> None:
+        payload = {
+            "name": "非法状态测试项目",
+            "author": "作者乙",
+            "genre": "科幻",
+            "description": "用于验证状态校验",
+            "source_language": "zh",
+            "target_languages": ["en"],
+            "document_file": None,
+        }
+
+        response = self.client.post("/api/projects", json=payload)
+        self.assertEqual(response.status_code, 201)
+        project_id = response.json()["data"]["id"]
+
+        invalid_update = {"status": "invalid_status_code"}
+        response = self.client.put(f"/api/projects/{project_id}", json=invalid_update)
+        self.assertEqual(response.status_code, 400)
+        body = response.json()
+        self.assertFalse(body["result"])
+        self.assertEqual(body["error_code"], "INVALID_PROJECT_STATUS")
+
 
 if __name__ == "__main__":
     unittest.main()

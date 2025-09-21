@@ -9,9 +9,10 @@ import asyncio
 from functools import wraps
 from tortoise import Tortoise
 from app.config import settings
+from app.core.worldview_extraction import extract_worldview_core
 
-from .celery_app import celery_app
 from .base_task import NovelProcessingTask
+from .celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,6 @@ async def extract_worldview(self, db_task_id: int) -> Dict[str, Any]:
         Dict: 提取结果
     """
     from app.models import Task
-    from app.core.worldview_extraction import worldview_extraction_core
 
     logger.info(f"开始世界观提取，任务ID: {db_task_id}")
 
@@ -149,7 +149,7 @@ async def extract_worldview(self, db_task_id: int) -> Dict[str, Any]:
             self.update_progress(progress, message)
 
         # 调用核心世界观提取功能
-        result = await worldview_extraction_core(
+        result = await extract_worldview_core(
             project_id=project_id,
             ai_model=ai_model,
             temperature=temperature,

@@ -53,7 +53,7 @@ class DocumentProcessor:
 
     async def read_document_content(self, project_id: str, document_path: Optional[Path] = None) -> str:
         """
-        步骤3: 读取文档内容
+        步骤2: 读取文档内容
 
         Args:
             project_id: 项目ID
