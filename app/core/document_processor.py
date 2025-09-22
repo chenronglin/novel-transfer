@@ -7,6 +7,8 @@ import re
 from typing import Dict, List, Any, Optional, Tuple
 from pathlib import Path
 
+from app.models.enums import ProjectStatus
+
 
 class DocumentProcessor:
     """
@@ -328,6 +330,7 @@ class DocumentProcessor:
         # 更新项目统计信息
         project.chapter_count = chapter_count
         project.word_count = total_words
+        project.status = ProjectStatus.DOCUMENT_PROCESSED.value
         await project.save()
 
         stats = {
