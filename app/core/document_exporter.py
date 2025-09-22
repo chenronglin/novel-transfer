@@ -49,6 +49,7 @@ async def _ensure_connection() -> bool:
     )
     return True
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -75,7 +76,7 @@ class DocumentExporter:
     async def export_project_translation(
         self,
         project_id: str,
-        target_language: str = "en-US",
+        target_language: str = "en",
         output_dir: str = "exports",
         filename: Optional[str] = None,
     ) -> ExportResult:
@@ -112,7 +113,9 @@ class DocumentExporter:
     ) -> ExportResult:
         """执行导出逻辑，假设数据库连接已准备就绪"""
         try:
-            self.logger.info(f"Starting export for project {project_id}, language {target_language}")
+            self.logger.info(
+                f"Starting export for project {project_id}, language {target_language}"
+            )
 
             # 1. 获取项目数据
             project_data = await self._get_project_data(project_id)
@@ -188,7 +191,9 @@ class DocumentExporter:
                 return None
 
             # 获取章节列表
-            chapters = await Chapter.filter(project_id=project_id).order_by("chapter_number")
+            chapters = await Chapter.filter(project_id=project_id).order_by(
+                "chapter_number"
+            )
 
             return {
                 "project": project,
@@ -199,7 +204,9 @@ class DocumentExporter:
             self.logger.error(f"Failed to get project data: {str(e)}")
             return None
 
-    async def _get_translation_data(self, project_id: str, target_language: str) -> List[Translation]:
+    async def _get_translation_data(
+        self, project_id: str, target_language: str
+    ) -> List[Translation]:
         """获取翻译数据"""
         try:
             # 获取项目的所有章节
@@ -207,13 +214,19 @@ class DocumentExporter:
             chapter_ids = [chapter.id for chapter in chapters]
 
             # 获取这些章节的翻译数据
-            translations = await Translation.filter(chapter_id__in=chapter_ids, target_language=target_language, status="completed")
+            translations = await Translation.filter(
+                chapter_id__in=chapter_ids,
+                target_language=target_language,
+                status="completed",
+            )
             return translations
         except Exception as e:
             self.logger.error(f"Failed to get translation data: {str(e)}")
             return []
 
-    def _add_project_header(self, doc: Document, project_data: Dict[str, Any], target_language: str) -> None:
+    def _add_project_header(
+        self, doc: Document, project_data: Dict[str, Any], target_language: str
+    ) -> None:
         """添加项目头部信息"""
         # 添加项目头部信息
         project = project_data["project"]
@@ -232,11 +245,15 @@ class DocumentExporter:
         self._add_table_row(table, "小说类型", project.genre)
         self._add_table_row(table, "目标语言", target_language)
         self._add_table_row(table, "源语言", project.source_language)
-        self._add_table_row(table, "导出时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        self._add_table_row(
+            table, "导出时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        )
 
         doc.add_page_break()
 
-    async def _add_translation_content(self, doc: Document, translations: List[Translation], project_id: str) -> None:
+    async def _add_translation_content(
+        self, doc: Document, translations: List[Translation], project_id: str
+    ) -> None:
         """添加翻译内容"""
         if not translations:
             doc.add_heading("翻译内容", level=1)
@@ -332,7 +349,9 @@ class DocumentExporter:
 
         return row_cells
 
-    async def export_multiple_languages(self, project_id: str, target_languages: List[str], output_dir: str = "exports") -> List[ExportResult]:
+    async def export_multiple_languages(
+        self, project_id: str, target_languages: List[str], output_dir: str = "exports"
+    ) -> List[ExportResult]:
         """
         批量导出多种语言的翻译结果
 
@@ -349,7 +368,9 @@ class DocumentExporter:
 
         try:
             for language in target_languages:
-                self.logger.info(f"Exporting project {project_id} to language {language}")
+                self.logger.info(
+                    f"Exporting project {project_id} to language {language}"
+                )
                 result = await self._export_project_translation_with_connection(
                     project_id=project_id,
                     target_language=language,
@@ -381,16 +402,28 @@ class DocumentExporter:
             chapter_ids = [chapter.id for chapter in chapters]
 
             # 获取这些章节的翻译语言
-            translations = await Translation.filter(chapter_id__in=chapter_ids).distinct().values_list("target_language", flat=True)
+            translations = (
+                await Translation.filter(chapter_id__in=chapter_ids)
+                .distinct()
+                .values_list("target_language", flat=True)
+            )
             target_languages = list(translations)
 
             for language in target_languages:
-                completed_translations = await Translation.filter(chapter_id__in=chapter_ids, target_language=language, status="completed").count()
+                completed_translations = await Translation.filter(
+                    chapter_id__in=chapter_ids,
+                    target_language=language,
+                    status="completed",
+                ).count()
 
                 language_stats[language] = {
                     "total_chapters": chapters_count,
                     "translated_chapters": completed_translations,
-                    "completion_rate": (completed_translations / chapters_count * 100 if chapters_count > 0 else 0),
+                    "completion_rate": (
+                        completed_translations / chapters_count * 100
+                        if chapters_count > 0
+                        else 0
+                    ),
                 }
 
             return {
@@ -436,7 +469,9 @@ async def export_project_translation(
     )
 
 
-async def export_all_project_languages(project_id: str, output_dir: str = "exports") -> List[ExportResult]:
+async def export_all_project_languages(
+    project_id: str, output_dir: str = "exports"
+) -> List[ExportResult]:
     """
     便捷函数：导出项目所有目标语言的翻译
 
@@ -455,14 +490,22 @@ async def export_all_project_languages(project_id: str, output_dir: str = "expor
         chapter_ids = [chapter.id for chapter in chapters]
 
         # 获取这些章节的翻译语言
-        translations = await Translation.filter(chapter_id__in=chapter_ids).distinct().values_list("target_language", flat=True)
+        translations = (
+            await Translation.filter(chapter_id__in=chapter_ids)
+            .distinct()
+            .values_list("target_language", flat=True)
+        )
         target_languages = list(translations)
 
         if not target_languages:
             return []
 
         exporter = DocumentExporter()
-        return await exporter.export_multiple_languages(project_id=project_id, target_languages=target_languages, output_dir=output_dir)
+        return await exporter.export_multiple_languages(
+            project_id=project_id,
+            target_languages=target_languages,
+            output_dir=output_dir,
+        )
     finally:
         if initialized_here:
             await Tortoise.close_connections()
