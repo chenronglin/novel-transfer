@@ -4,6 +4,7 @@
 
 from pathlib import Path
 from typing import Optional
+from urllib.parse import unquote
 
 from tortoise import fields
 
@@ -65,7 +66,8 @@ class Project(BaseModel):
         if not self.document_file:
             return None
 
-        raw_path = self.document_file.strip()
+        # 数据库里可能保存了 URL 编码的路径，这里先解码避免中文字符丢失
+        raw_path = unquote(self.document_file.strip())
         if not raw_path:
             return None
 
