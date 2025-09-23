@@ -32,7 +32,9 @@ class OpenAIService:
     def __init__(self):
         """初始化AI服务"""
         # 初始化OpenAI客户端
-        self.client = OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url)
+        self.client = OpenAI(
+            api_key=settings.openai_api_key, base_url=settings.openai_base_url
+        )
 
         # 默认参数
         self.default_model = settings.openai_model
@@ -53,7 +55,7 @@ class OpenAIService:
         temperature: Optional[float] = None,
         response_format: Optional[Dict] = None,
         operation_name: str = "API call",
-        max_retries: int = 3,
+        max_retries: int = 2,
     ) -> str:
         """
         通用API调用逻辑，包含错误处理、速率限制和重试机制
@@ -76,7 +78,9 @@ class OpenAIService:
             "model": model or self.default_model,
             "messages": messages,
             "max_tokens": self.max_tokens,
-            "temperature": (temperature if temperature is not None else self.temperature),
+            "temperature": (
+                temperature if temperature is not None else self.temperature
+            ),
         }
         if response_format:
             call_params["response_format"] = response_format
@@ -96,7 +100,10 @@ class OpenAIService:
                 if result is None:
                     raise AIServiceError("OpenAI API返回空响应")
 
-                logger.info(f"成功完成{operation_name}，使用模型 {model or self.default_model}" + (f" (第{attempt + 1}次尝试)" if attempt > 0 else ""))
+                logger.info(
+                    f"成功完成{operation_name}，使用模型 {model or self.default_model}"
+                    + (f" (第{attempt + 1}次尝试)" if attempt > 0 else "")
+                )
                 return result
 
             except Exception as e:
@@ -110,12 +117,20 @@ class OpenAIService:
                     )
                     time.sleep(wait_time)
                 else:
-                    logger.error(f"{operation_name}经过{max_retries + 1}次尝试后仍失败: {detail_message}")
+                    logger.error(
+                        f"{operation_name}经过{max_retries + 1}次尝试后仍失败: {detail_message}"
+                    )
                     break
 
         # 如果执行到这里，说明所有重试都失败了
-        error_suffix = self._format_error_details(last_error_details) if last_error_details else str(last_exception)
-        raise AIServiceError(f"{operation_name}经过{max_retries + 1}次尝试后仍失败: {error_suffix}")
+        error_suffix = (
+            self._format_error_details(last_error_details)
+            if last_error_details
+            else str(last_exception)
+        )
+        raise AIServiceError(
+            f"{operation_name}经过{max_retries + 1}次尝试后仍失败: {error_suffix}"
+        )
 
     def _extract_error_details(self, exc: Exception) -> Dict[str, Any]:
         """提取OpenAI异常中的详细错误信息，方便记录日志"""
@@ -178,7 +193,9 @@ class OpenAIService:
 
         return "；".join(parts) if parts else "未知错误"
 
-    def _parse_json_response(self, response: str, operation_name: str = "JSON解析") -> Dict[str, Any]:
+    def _parse_json_response(
+        self, response: str, operation_name: str = "JSON解析"
+    ) -> Dict[str, Any]:
         """
         解析JSON响应，包含错误处理
 
@@ -213,12 +230,16 @@ class OpenAIService:
                     json_str = response[start:end]
                     return json.loads(json_str)
 
-                raise AIServiceError(f"{operation_name}失败: 响应中未找到有效的JSON格式")
+                raise AIServiceError(
+                    f"{operation_name}失败: 响应中未找到有效的JSON格式"
+                )
 
             except json.JSONDecodeError as e:
                 raise AIServiceError(f"{operation_name}失败: JSON格式错误 - {e}")
 
-    def build_messages(self, system_prompt: str, user_prompt: str) -> List[ChatCompletionMessageParam]:
+    def build_messages(
+        self, system_prompt: str, user_prompt: str
+    ) -> List[ChatCompletionMessageParam]:
         """
         构建标准的OpenAI消息格式
 
@@ -253,23 +274,41 @@ class OpenAIService:
         """
         try:
             # 优先查找指定类型和体裁的模板
-            template = await Prompt.filter(genre=genre, type=template_type, is_active=True).first()
+            template = await Prompt.filter(
+                genre=genre, type=template_type, is_active=True
+            ).first()
 
             # 如果找不到，尝试通用体裁的模板
             if not template:
-                template = await Prompt.filter(genre="通用", type=template_type, is_active=True).first()
+                template = await Prompt.filter(
+                    genre="通用", type=template_type, is_active=True
+                ).first()
 
             if template:
-                logger.debug("获取到提示词模板: %s (ID: %d)", template.name, template.id)
+                logger.debug(
+                    "获取到提示词模板: %s (ID: %d)", template.name, template.id
+                )
             else:
-                logger.warning("未找到匹配的提示词模板: genre=%s, type=%s", genre, template_type)
+                logger.warning(
+                    "未找到匹配的提示词模板: genre=%s, type=%s", genre, template_type
+                )
 
             return template
         except Exception as e:
             logger.error("获取提示词模板失败: %s", str(e))
             return None
 
-    async def extract_information(self, text: str, genre: str = "通用", template_type: str = "knowledge_extraction", template_variables: Dict[str, Any] = None, model: Optional[str] = None, temperature: Optional[float] = None, max_tokens: Optional[int] = None, **kwargs) -> Dict[str, Any]:
+    async def extract_information(
+        self,
+        text: str,
+        genre: str = "通用",
+        template_type: str = "knowledge_extraction",
+        template_variables: Dict[str, Any] = None,
+        model: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        **kwargs,
+    ) -> Dict[str, Any]:
         """
         提取结构化信息 - 基于原生OpenAI SDK，使用Jinja2模板渲染
 
@@ -293,7 +332,9 @@ class OpenAIService:
             # 获取提示词模板
             template = await self.get_prompt(genre, template_type)
             if not template:
-                raise AIServiceError(f"未找到匹配的提示词模板: genre={genre}, type={template_type}")
+                raise AIServiceError(
+                    f"未找到匹配的提示词模板: genre={genre}, type={template_type}"
+                )
 
             # 准备模板变量
             variables = template_variables or {}
@@ -306,7 +347,12 @@ class OpenAIService:
             messages = self.build_messages(system_prompt, user_prompt)
 
             # 调用API获取响应
-            response = self._make_api_call(messages=messages, model=model, temperature=temperature, operation_name="信息提取")
+            response = self._make_api_call(
+                messages=messages,
+                model=model,
+                temperature=temperature,
+                operation_name="信息提取",
+            )
 
             # 解析JSON结果
             parsed_result = self._parse_json_response(response, "信息提取JSON解析")
@@ -319,7 +365,16 @@ class OpenAIService:
             logger.error(error_msg)
             raise AIServiceError(error_msg)
 
-    async def translate_text(self, source_text: str, genre: str = "通用", template_variables: Dict[str, Any] = None, model: Optional[str] = None, temperature: Optional[float] = None, max_tokens: Optional[int] = None, **kwargs) -> str:
+    async def translate_text(
+        self,
+        source_text: str,
+        genre: str = "通用",
+        template_variables: Dict[str, Any] = None,
+        model: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        **kwargs,
+    ) -> str:
         """
         翻译文本 - 基于原生OpenAI SDK，使用Jinja2模板渲染
 
@@ -355,7 +410,12 @@ class OpenAIService:
             messages = self.build_messages(system_prompt, user_prompt)
 
             # 调用API获取响应
-            response = self._make_api_call(messages=messages, model=model, temperature=temperature, operation_name="文本翻译")
+            response = self._make_api_call(
+                messages=messages,
+                model=model,
+                temperature=temperature,
+                operation_name="文本翻译",
+            )
 
             logger.info("文本翻译完成。")
             return response.strip()
