@@ -219,9 +219,6 @@ async def trigger_chinese_to_english(payload: ChineseToEnglishRequest):
     if project.status != ProjectStatus.KNOWLEDGE_APPROVED.value:
         return error_response("INVALID_PROJECT_STATUS", "项目状态不允许运行翻译任务")
 
-    if not await _ensure_no_active_task(payload.project_id, TaskType.ENGLISH_TRANSLATION):
-        return error_response("TASK_ALREADY_RUNNING", "翻译任务正在运行")
-
     options_dict = _build_translation_options(payload.options)
     metadata = {"project_id": payload.project_id, "chapter_ids": payload.chapter_ids, **options_dict}
     task = await _create_task(payload.project_id, TaskType.ENGLISH_TRANSLATION, metadata)
@@ -299,9 +296,6 @@ async def trigger_english_to_multilingual(payload: EnglishToMultilingualRequest)
 
     if project.status not in _allowed_status_for_multilingual(project):
         return error_response("INVALID_PROJECT_STATUS", "项目状态不允许运行多语种翻译任务")
-
-    if not await _ensure_no_active_task(payload.project_id, TaskType.MULTILINGUAL_TRANSLATION, {"target_language": payload.target_language}):
-        return error_response("TASK_ALREADY_RUNNING", f"{payload.target_language} 翻译任务正在运行")
 
     task_data = await _start_multilingual_task(project, payload.chapter_ids, payload.target_language, payload.options)
     return success_response(data=task_data)
