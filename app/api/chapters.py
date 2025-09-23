@@ -5,6 +5,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
+from tortoise.expressions import Q
+from tortoise.functions import Length
 
 from app.models import Chapter, Project, Translation
 
@@ -42,7 +44,16 @@ async def list_project_chapters(
 
     if chapter_ids:
         language_sets = defaultdict(set)
-        translations = await Translation.filter(chapter_id__in=chapter_ids, status="completed").values_list("chapter_id", "target_language")
+        translations = await (
+            Translation.filter(
+                chapter_id__in=chapter_ids,
+                status="completed",
+                translated_text__not_isnull=True,
+            )
+            .annotate(text_length=Length("translated_text"))
+            .filter(Q(text_length__gt=10))
+            .values_list("chapter_id", "target_language")
+        )
         for chapter_id, target_language in translations:
             if not target_language:
                 continue
