@@ -83,7 +83,8 @@ class OpenAIService:
 
         logger.debug(f"调用OpenAI API，消息: {messages}")
 
-        last_exception = None
+        last_exception: Optional[Exception] = None
+        last_error_details: Optional[Dict[str, Any]] = None
 
         for attempt in range(max_retries + 1):
             try:
@@ -100,16 +101,82 @@ class OpenAIService:
 
             except Exception as e:
                 last_exception = e
+                last_error_details = self._extract_error_details(e)
+                detail_message = self._format_error_details(last_error_details)
                 if attempt < max_retries:
                     wait_time = 2**attempt  # 指数退避: 1s, 2s, 4s, 8s
-                    logger.warning(f"{operation_name}第{attempt + 1}/{max_retries + 1}次尝试失败: {e}. {wait_time}秒后重试...")
+                    logger.warning(
+                        f"{operation_name}第{attempt + 1}/{max_retries + 1}次尝试失败: {detail_message}。{wait_time}秒后重试..."
+                    )
                     time.sleep(wait_time)
                 else:
-                    logger.error(f"{operation_name}经过{max_retries + 1}次尝试后仍失败: {e}")
+                    logger.error(f"{operation_name}经过{max_retries + 1}次尝试后仍失败: {detail_message}")
                     break
 
         # 如果执行到这里，说明所有重试都失败了
-        raise AIServiceError(f"{operation_name}经过{max_retries + 1}次尝试后仍失败: {last_exception}")
+        error_suffix = self._format_error_details(last_error_details) if last_error_details else str(last_exception)
+        raise AIServiceError(f"{operation_name}经过{max_retries + 1}次尝试后仍失败: {error_suffix}")
+
+    def _extract_error_details(self, exc: Exception) -> Dict[str, Any]:
+        """提取OpenAI异常中的详细错误信息，方便记录日志"""
+        status_code = getattr(exc, "status_code", None)
+        error_code = getattr(exc, "code", None)
+        error_message = str(exc)
+        metadata = None
+
+        response = getattr(exc, "response", None)
+        if response is not None:
+            status_code = getattr(response, "status_code", status_code)
+            try:
+                payload = response.json()
+            except Exception:
+                payload = None
+
+            if isinstance(payload, dict):
+                error_obj = payload.get("error")
+                if isinstance(error_obj, dict):
+                    error_code = error_obj.get("code", error_code)
+                    error_message = error_obj.get("message", error_message)
+                    metadata = error_obj.get("metadata")
+
+        fallback_error = getattr(exc, "error", None)
+        if isinstance(fallback_error, dict):
+            error_code = fallback_error.get("code", error_code)
+            error_message = fallback_error.get("message", error_message)
+            metadata = fallback_error.get("metadata", metadata)
+
+        return {
+            "status_code": status_code,
+            "error_code": error_code,
+            "error_message": error_message,
+            "metadata": metadata,
+        }
+
+    def _format_error_details(self, details: Optional[Dict[str, Any]]) -> str:
+        """将错误详情格式化为日志友好的字符串"""
+        if not details:
+            return "未知错误"
+
+        parts = []
+        status_code = details.get("status_code")
+        error_code = details.get("error_code")
+        error_message = details.get("error_message")
+        metadata = details.get("metadata")
+
+        if status_code is not None:
+            parts.append(f"HTTP状态: {status_code}")
+        if error_code is not None:
+            parts.append(f"错误码: {error_code}")
+        if error_message:
+            parts.append(f"错误信息: {error_message}")
+        if metadata:
+            try:
+                metadata_str = json.dumps(metadata, ensure_ascii=False)
+            except (TypeError, ValueError):
+                metadata_str = str(metadata)
+            parts.append(f"附加信息: {metadata_str}")
+
+        return "；".join(parts) if parts else "未知错误"
 
     def _parse_json_response(self, response: str, operation_name: str = "JSON解析") -> Dict[str, Any]:
         """
