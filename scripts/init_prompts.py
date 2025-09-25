@@ -21,7 +21,9 @@ async def init_prompts():
     """初始化预定义的提示词模板"""
 
     # 初始化数据库连接
-    await Tortoise.init(db_url=settings.database_url, modules={"models": ["app.models"]})
+    await Tortoise.init(
+        db_url=settings.database_url, modules={"models": ["app.models"]}
+    )
 
     print("开始初始化提示词模板...")
 
@@ -196,6 +198,7 @@ async def init_prompts():
 - 保持情感张力和节奏感，符合美国人的阅读习惯
 - 可以灵活调整句式，但不得改变情节
 - 允许短促句和必要的脏话，保持小说的紧张感
+- 请总是使用过去时态进行翻译
 
 翻译时请优先考虑英语母语者在表达同样情感时会怎么说，而不是直接对译中文字面意思。"""
     user_prompt = """请按照以下核心原则进行翻译，确保译文自然流畅、情感饱满。严格只输出翻译后的文本，不得有解释或 Markdown 围栏。
@@ -530,7 +533,9 @@ async def init_prompts():
     updated_count = 0
     for template_data in templates:
         # 检查是否已存在同名模板
-        existing = await Prompt.filter(name=template_data["name"], type=template_data["type"]).first()
+        existing = await Prompt.filter(
+            name=template_data["name"], type=template_data["type"]
+        ).first()
 
         if existing:
             # 删除已存在的模板
@@ -545,7 +550,9 @@ async def init_prompts():
         action = "更新" if existing else "创建"
         print(f"{action}模板: {template.name} (ID: {template.id})")
 
-    print(f"\n初始化完成！创建 {created_count} 个新模板，更新 {updated_count} 个已存在模板")
+    print(
+        f"\n初始化完成！创建 {created_count} 个新模板，更新 {updated_count} 个已存在模板"
+    )
 
     # 关闭数据库连接
     await Tortoise.close_connections()
