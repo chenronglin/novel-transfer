@@ -133,23 +133,52 @@ class DocumentExporter:
             # 2. 获取翻译数据
             translations = await self._get_translation_data(project_id, target_language)
 
-            # 3. 创建Word文档
-            doc = Document()
+            # 3. 构建导出文档（原始译文 + AI 优化译文）
+            export_variants = [
+                {
+                    "text_attr": "translated_text",
+                    "heading": "翻译内容",
+                    "suffix": "_CLEAN",
+                },
+                {
+                    "text_attr": "optimized_translation",
+                    "heading": "AI润色内容",
+                    "suffix": "_AI",
+                },
+            ]
 
-            # 4. 添加项目信息
-            self._add_project_header(doc, project_data, target_language)
+            output_path = None
+            ai_output_path = None
 
-            # 5. 添加翻译内容
-            await self._add_translation_content(doc, translations, project_id)
+            for variant in export_variants:
+                doc = Document()
+                self._add_project_header(doc, project_data, target_language)
+                await self._add_translation_content(
+                    doc,
+                    translations,
+                    project_id,
+                    variant["text_attr"],
+                    variant["heading"],
+                )
 
-            # 6. 保存文档
-            output_path = self._save_document(
-                doc,
-                project_data["project"],
-                target_language,
-                output_dir,
-                filename,
-            )
+                variant_filename = self._build_variant_filename(
+                    project=project_data["project"],
+                    language=target_language,
+                    suffix=variant["suffix"],
+                    base_filename=filename,
+                )
+                saved_path = self._save_document(
+                    doc,
+                    project_data["project"],
+                    target_language,
+                    output_dir,
+                    variant_filename,
+                )
+
+                if variant["suffix"] == "_CLEAN":
+                    output_path = saved_path
+                elif variant["suffix"] == "_AI":
+                    ai_output_path = saved_path
 
             # 7. 构建结果
             result = ExportResult(
@@ -164,6 +193,10 @@ class DocumentExporter:
                     "author": project_data["project"].author,
                     "export_timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                     "file_size": os.path.getsize(output_path) if output_path else 0,
+                    "ai_output_path": ai_output_path,
+                    "ai_file_size": os.path.getsize(ai_output_path)
+                    if ai_output_path and os.path.exists(ai_output_path)
+                    else 0,
                 },
             )
 
@@ -252,15 +285,20 @@ class DocumentExporter:
         doc.add_page_break()
 
     async def _add_translation_content(
-        self, doc: Document, translations: List[Translation], project_id: str
+        self,
+        doc: Document,
+        translations: List[Translation],
+        project_id: str,
+        text_attr: str,
+        heading: str,
     ) -> None:
         """添加翻译内容"""
         if not translations:
-            doc.add_heading("翻译内容", level=1)
+            doc.add_heading(heading, level=1)
             doc.add_paragraph("暂无翻译内容", style="Intense Quote")
             return
 
-        doc.add_heading("翻译内容", level=1)
+        doc.add_heading(heading, level=1)
 
         # 获取对应的章节信息
         chapter_ids = [translation.chapter_id for translation in translations]
@@ -280,8 +318,9 @@ class DocumentExporter:
                 chapter_title += f" {chapter.title}"
             doc.add_heading(chapter_title, level=2)
 
-            # 获取翻译内容 - 使用 translated_text 作为最终翻译结果
-            translated_text = translation.translated_text.replace("\n\n", "\n")
+            # 获取翻译内容 - 根据不同导出类型选择字段
+            raw_text = getattr(translation, text_attr, "") or ""
+            translated_text = raw_text.replace("\n\n", "\n")
             if translated_text:
                 # 添加翻译内容，保持段落格式
                 self._add_formatted_content(doc, translated_text)
@@ -310,6 +349,25 @@ class DocumentExporter:
                 # 空行，添加空段落保持间距
                 doc.add_paragraph()
 
+    def _build_variant_filename(
+        self,
+        project: Project,
+        language: str,
+        suffix: str,
+        base_filename: Optional[str] = None,
+    ) -> str:
+        """根据导出类型构建文件名"""
+        if base_filename:
+            base = base_filename
+            if not base.endswith(".docx"):
+                base += ".docx"
+            if suffix == "_CLEAN":
+                return base
+            stem = Path(base).stem
+            return f"{stem}{suffix}.docx"
+
+        return f"{project.id}_{language}{suffix}.docx"
+
     def _save_document(
         self,
         doc: Document,
@@ -323,13 +381,13 @@ class DocumentExporter:
         output_path = Path(output_dir)
         output_path.mkdir(parents=True, exist_ok=True)
 
-        # 构建文件名 - 按照用户要求的格式：project_id_语言版本.docx
+        # 构建文件名 - 默认为 project_id_语言版本_CLEAN.docx
         if filename:
             if not filename.endswith(".docx"):
                 filename += ".docx"
         else:
-            # 按照要求的命名格式：project_id_语言版本.docx
-            filename = f"{project.id}_{language}.docx"
+            # 按照要求的命名格式：project_id_语言版本_CLEAN.docx
+            filename = f"{project.id}_{language}_CLEAN.docx"
 
         file_path = output_path / filename
         doc.save(str(file_path))
