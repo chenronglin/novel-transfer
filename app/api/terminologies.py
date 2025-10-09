@@ -34,7 +34,7 @@ class TerminologyUpdateRequest(BaseModel):
 async def list_terminologies(
     project_id: str,
     page: int = Query(1, ge=1, description="页码"),
-    limit: int = Query(50, ge=1, le=200, description="每页数量"),
+    limit: int = Query(50, ge=1, le=1000, description="每页数量"),
 ):
     """获取项目术语列表"""
     project = await Project.get_or_none(id=project_id)
@@ -109,13 +109,16 @@ async def update_terminology(terminology_id: int, payload: TerminologyUpdateRequ
     await terminology.save()
     await terminology.refresh_from_db()
 
-    return success_response(data={
-        "id": terminology.id,
-        "term": terminology.term,
-        "translation": terminology.translation,
-        "description": terminology.description,
-        "notes": terminology.notes,
-    }, message="术语更新成功")
+    return success_response(
+        data={
+            "id": terminology.id,
+            "term": terminology.term,
+            "translation": terminology.translation,
+            "description": terminology.description,
+            "notes": terminology.notes,
+        },
+        message="术语更新成功",
+    )
 
 
 @router.delete("/terminologies/{terminology_id}")

@@ -34,7 +34,7 @@ class CharacterUpdateRequest(BaseModel):
 async def list_characters(
     project_id: str,
     page: int = Query(1, ge=1, description="页码"),
-    limit: int = Query(50, ge=1, le=200, description="每页数量"),
+    limit: int = Query(50, ge=1, le=1000, description="每页数量"),
 ):
     """获取项目角色列表"""
     project = await Project.get_or_none(id=project_id)
@@ -109,13 +109,16 @@ async def update_character(character_id: int, payload: CharacterUpdateRequest):
     await character.save()
     await character.refresh_from_db()
 
-    return success_response(data={
-        "id": character.id,
-        "name": character.name,
-        "translation": character.translation,
-        "first_appearance_chapter": character.first_appearance_chapter,
-        "notes": character.notes,
-    }, message="角色更新成功")
+    return success_response(
+        data={
+            "id": character.id,
+            "name": character.name,
+            "translation": character.translation,
+            "first_appearance_chapter": character.first_appearance_chapter,
+            "notes": character.notes,
+        },
+        message="角色更新成功",
+    )
 
 
 @router.delete("/characters/{character_id}")

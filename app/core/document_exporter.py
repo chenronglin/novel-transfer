@@ -13,6 +13,7 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -281,13 +282,18 @@ class DocumentExporter:
             doc.add_heading(chapter_title, level=2)
 
             # 获取翻译内容 - 使用 translated_text 作为最终翻译结果
-            translated_text = translation.translated_text.replace("\n\n", "\n")
+            translated_text_raw = translation.translated_text or ""
+            translated_text = (
+                translated_text_raw.replace("\r\n", "\n").replace("\n\n", "\n")
+            )
             if translated_text:
                 # 添加翻译内容，保持段落格式
                 self._add_formatted_content(doc, translated_text)
             else:
                 # 没有翻译内容
                 doc.add_paragraph("（此章节暂无翻译）", style="Intense Quote")
+
+            self._add_revision_record(doc, translation)
 
             # 章节间分页（除了最后一章）
             if translation != translations[-1]:
@@ -348,6 +354,56 @@ class DocumentExporter:
                 run.bold = True
 
         return row_cells
+
+    def _add_revision_record(self, doc: Document, translation: Translation) -> None:
+        """追加章节修订记录"""
+        original = translation.optimized_translation or ""
+        optional = translation.translated_text or ""
+        diffs = self._calculate_line_diffs(original, optional)
+
+        doc.add_paragraph("【修订记录】：")
+
+        if not diffs:
+            doc.add_paragraph("无修订")
+            return
+
+        table = doc.add_table(rows=1, cols=2)
+        table.style = "Light Shading Accent 1"
+
+        header_cells = table.rows[0].cells
+        header_cells[0].text = "AI原文"
+        header_cells[1].text = "修订后"
+
+        for cell in header_cells:
+            for paragraph in cell.paragraphs:
+                for run in paragraph.runs:
+                    run.bold = True
+
+        for original_line, optional_line in diffs:
+            row_cells = table.add_row().cells
+            row_cells[0].text = original_line
+            row_cells[1].text = optional_line
+
+        doc.add_paragraph()
+
+    @staticmethod
+    def _calculate_line_diffs(original: str, optional: str) -> List[tuple[str, str]]:
+        """逐行比对翻译差异"""
+        original_lines = original.replace("\r\n", "\n").split("\n")
+        optional_lines = optional.replace("\r\n", "\n").split("\n")
+
+        diffs: List[tuple[str, str]] = []
+
+        for original_line, optional_line in zip_longest(
+            original_lines, optional_lines, fillvalue=""
+        ):
+            if not original_line.strip() and not optional_line.strip():
+                continue
+
+            if original_line != optional_line:
+                diffs.append((original_line, optional_line))
+
+        return diffs
 
     async def export_multiple_languages(
         self, project_id: str, target_languages: List[str], output_dir: str = "exports"
