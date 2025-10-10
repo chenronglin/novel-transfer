@@ -405,6 +405,28 @@ async def translate_chapter_to_english(
             100, f"批量翻译完成，成功: {len(successful_chapters)}/{total_chapters}"
         )
 
+        # 检查是否所有章节都已翻译完成
+        project = await Project.get(id=project_id)
+        if project.chapter_count and project.chapter_count > 0:
+            # 统计已翻译的章节数量
+            from app.models import Translation
+
+            translated_chapters_count = (
+                await Translation.filter(
+                    chapter__project_id=project_id,
+                    target_language="en",
+                    status="completed",
+                )
+                .values("chapter_id")
+                .distinct()
+                .count()
+            )
+
+            if translated_chapters_count >= project.chapter_count:
+                project.status = ProjectStatus.CLOSED.value
+                await project.save()
+                logger.info(f"项目 {project_id} 所有英文章节已翻译完成，状态更新为 CLOSED")
+
         # 计算统计信息
         total_words = sum(
             len(result["translation_result"].get("final_translation", ""))
@@ -709,6 +731,30 @@ async def translate_chapter_to_multilingual(
             100,
             f"单语种翻译完成，成功: {len(batch_successful_translations)}/{total_tasks}",
         )
+
+        # 检查是否所有章节都已翻译完成
+        project = await Project.get(id=project_id)
+        if project.chapter_count and project.chapter_count > 0:
+            # 统计已翻译的章节数量
+            from app.models import Translation
+
+            translated_chapters_count = (
+                await Translation.filter(
+                    chapter__project_id=project_id,
+                    target_language=target_language,
+                    status="completed",
+                )
+                .values("chapter_id")
+                .distinct()
+                .count()
+            )
+
+            if translated_chapters_count >= project.chapter_count:
+                project.status = ProjectStatus.CLOSED.value
+                await project.save()
+                logger.info(
+                    f"项目 {project_id} 所有 {target_language} 章节已翻译完成，状态更新为 CLOSED"
+                )
 
         # 计算成功率
         success_rate = (
