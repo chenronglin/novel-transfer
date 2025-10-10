@@ -152,6 +152,36 @@ class DocumentExporter:
                 filename,
             )
 
+            # 6a. 创建并保存CLEAN版本的文档
+            clean_doc = Document()
+
+            # 获取对应的章节信息并排序
+            chapter_ids = [t.chapter_id for t in translations]
+            chapters = await Chapter.filter(id__in=chapter_ids).order_by("chapter_number")
+
+            # 创建翻译映射以便快速查找
+            translations_map = {t.chapter_id: t for t in translations}
+
+            # 根据章节顺序获取排序后的翻译
+            sorted_translations = [translations_map[c.id] for c in chapters if c.id in translations_map]
+
+            for i, translation in enumerate(sorted_translations):
+                translated_text_raw = translation.translated_text or ""
+                self._add_formatted_content(clean_doc, translated_text_raw)
+
+                # 在章节之间添加分页符
+                if i < len(sorted_translations) - 1:
+                    clean_doc.add_page_break()
+
+            clean_filename = f"{project_data['project'].id}/{project_data['project'].name}_{target_language}_CLEAN.docx"
+            self._save_document(
+                doc=clean_doc,
+                project=project_data["project"],
+                language=target_language,
+                output_dir=output_dir,
+                filename=clean_filename,
+            )
+
             # 7. 构建结果
             result = ExportResult(
                 success=True,
@@ -313,19 +343,20 @@ class DocumentExporter:
         filename: Optional[str] = None,
     ) -> str:
         """保存文档并返回文件路径"""
-        # 创建输出目录
         output_path = Path(output_dir)
-        output_path.mkdir(parents=True, exist_ok=True)
 
-        # 构建文件名 - 按照用户要求的格式：project_id_语言版本.docx
+        # 构建文件名 - 按照用户要求的格式：project.id/project.name_语言.docx
         if filename:
             if not filename.endswith(".docx"):
                 filename += ".docx"
         else:
-            # 按照要求的命名格式：project_name_语言版本.docx
-            filename = f"{project.name}_{language}.docx"
+            filename = f"{project.id}/{project.name}_{language}.docx"
 
         file_path = output_path / filename
+
+        # 在保存文件之前，确保目标目录存在
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+
         doc.save(str(file_path))
 
         return str(file_path)

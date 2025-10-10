@@ -99,6 +99,8 @@ async def list_projects(
     limit: int = Query(20, ge=1, le=100, description="每页数量"),
     status_filter: Optional[str] = Query(None, alias="status", description="项目状态"),
     genre: Optional[str] = Query(None, description="小说类型"),
+    author: Optional[str] = Query(None, description="作者"),
+    source_language: Optional[str] = Query(None, description="源语言(仅支持zh)"),
 ):
     """获取项目列表"""
     query = Project.all()
@@ -106,6 +108,10 @@ async def list_projects(
         query = query.filter(status=status_filter)
     if genre:
         query = query.filter(genre=genre)
+    if author:
+        query = query.filter(author__icontains=author)
+    if source_language and source_language.lower() == "zh":
+        query = query.filter(source_language__in=["zh", "ZH"])
 
     total = await query.count()
     offset = (page - 1) * limit
