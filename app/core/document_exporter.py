@@ -13,12 +13,14 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime
+from difflib import SequenceMatcher
 from itertools import zip_longest
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from docx import Document
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
+from docx.shared import RGBColor
 
 # 导入当前系统的数据库模型
 from app.models import (
@@ -114,9 +116,7 @@ class DocumentExporter:
     ) -> ExportResult:
         """执行导出逻辑，假设数据库连接已准备就绪"""
         try:
-            self.logger.info(
-                f"Starting export for project {project_id}, language {target_language}"
-            )
+            self.logger.info(f"Starting export for project {project_id}, language {target_language}")
 
             # 1. 获取项目数据
             project_data = await self._get_project_data(project_id)
@@ -192,9 +192,7 @@ class DocumentExporter:
                 return None
 
             # 获取章节列表
-            chapters = await Chapter.filter(project_id=project_id).order_by(
-                "chapter_number"
-            )
+            chapters = await Chapter.filter(project_id=project_id).order_by("chapter_number")
 
             return {
                 "project": project,
@@ -205,9 +203,7 @@ class DocumentExporter:
             self.logger.error(f"Failed to get project data: {str(e)}")
             return None
 
-    async def _get_translation_data(
-        self, project_id: str, target_language: str
-    ) -> List[Translation]:
+    async def _get_translation_data(self, project_id: str, target_language: str) -> List[Translation]:
         """获取翻译数据"""
         try:
             # 获取项目的所有章节
@@ -225,9 +221,7 @@ class DocumentExporter:
             self.logger.error(f"Failed to get translation data: {str(e)}")
             return []
 
-    def _add_project_header(
-        self, doc: Document, project_data: Dict[str, Any], target_language: str
-    ) -> None:
+    def _add_project_header(self, doc: Document, project_data: Dict[str, Any], target_language: str) -> None:
         """添加项目头部信息"""
         # 添加项目头部信息
         project = project_data["project"]
@@ -246,15 +240,11 @@ class DocumentExporter:
         self._add_table_row(table, "小说类型", project.genre)
         self._add_table_row(table, "目标语言", target_language)
         self._add_table_row(table, "源语言", project.source_language)
-        self._add_table_row(
-            table, "导出时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        )
+        self._add_table_row(table, "导出时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
         doc.add_page_break()
 
-    async def _add_translation_content(
-        self, doc: Document, translations: List[Translation], project_id: str
-    ) -> None:
+    async def _add_translation_content(self, doc: Document, translations: List[Translation], project_id: str) -> None:
         """添加翻译内容"""
         if not translations:
             doc.add_heading("翻译内容", level=1)
@@ -283,9 +273,7 @@ class DocumentExporter:
 
             # 获取翻译内容 - 使用 translated_text 作为最终翻译结果
             translated_text_raw = translation.translated_text or ""
-            translated_text = (
-                translated_text_raw.replace("\r\n", "\n").replace("\n\n", "\n")
-            )
+            translated_text = translated_text_raw.replace("\r\n", "\n").replace("\n\n", "\n")
             if translated_text:
                 # 添加翻译内容，保持段落格式
                 self._add_formatted_content(doc, translated_text)
@@ -334,8 +322,8 @@ class DocumentExporter:
             if not filename.endswith(".docx"):
                 filename += ".docx"
         else:
-            # 按照要求的命名格式：project_id_语言版本.docx
-            filename = f"{project.id}_{language}.docx"
+            # 按照要求的命名格式：project_name_语言版本.docx
+            filename = f"{project.name}_{language}.docx"
 
         file_path = output_path / filename
         doc.save(str(file_path))
@@ -379,35 +367,76 @@ class DocumentExporter:
                 for run in paragraph.runs:
                     run.bold = True
 
-        for original_line, optional_line in diffs:
+        for diff in diffs:
             row_cells = table.add_row().cells
-            row_cells[0].text = original_line
-            row_cells[1].text = optional_line
+            self._write_segments_to_cell(row_cells[0], diff["original_segments"])
+            self._write_segments_to_cell(row_cells[1], diff["optional_segments"])
 
         doc.add_paragraph()
 
     @staticmethod
-    def _calculate_line_diffs(original: str, optional: str) -> List[tuple[str, str]]:
+    def _calculate_line_diffs(original: str, optional: str) -> List[Dict[str, List[Tuple[str, str]]]]:
         """逐行比对翻译差异"""
         original_lines = original.replace("\r\n", "\n").split("\n")
         optional_lines = optional.replace("\r\n", "\n").split("\n")
 
-        diffs: List[tuple[str, str]] = []
+        diffs: List[Dict[str, List[Tuple[str, str]]]] = []
 
-        for original_line, optional_line in zip_longest(
-            original_lines, optional_lines, fillvalue=""
-        ):
+        for original_line, optional_line in zip_longest(original_lines, optional_lines, fillvalue=""):
             if not original_line.strip() and not optional_line.strip():
                 continue
 
             if original_line != optional_line:
-                diffs.append((original_line, optional_line))
+                original_segments, optional_segments = DocumentExporter._diff_line_segments(original_line, optional_line)
+                diffs.append(
+                    {
+                        "original_segments": original_segments,
+                        "optional_segments": optional_segments,
+                    }
+                )
 
         return diffs
 
-    async def export_multiple_languages(
-        self, project_id: str, target_languages: List[str], output_dir: str = "exports"
-    ) -> List[ExportResult]:
+    @staticmethod
+    def _diff_line_segments(original_line: str, optional_line: str) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
+        """生成逐段差异数据"""
+        matcher = SequenceMatcher(None, original_line, optional_line)
+        original_segments: List[Tuple[str, str]] = []
+        optional_segments: List[Tuple[str, str]] = []
+
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            original_fragment = original_line[i1:i2]
+            optional_fragment = optional_line[j1:j2]
+
+            if tag == "equal":
+                if original_fragment:
+                    original_segments.append(("equal", original_fragment))
+                if optional_fragment:
+                    optional_segments.append(("equal", optional_fragment))
+                continue
+
+            if tag in {"replace", "delete"} and original_fragment:
+                original_segments.append(("diff", original_fragment))
+            if tag in {"replace", "insert"} and optional_fragment:
+                optional_segments.append(("diff", optional_fragment))
+
+        return original_segments, optional_segments
+
+    @staticmethod
+    def _write_segments_to_cell(cell, segments: List[Tuple[str, str]]) -> None:
+        """写入差异段并高亮不同内容"""
+        cell.text = ""
+        paragraph = cell.paragraphs[0] if cell.paragraphs else cell.add_paragraph()
+
+        for status, segment_text in segments:
+            if not segment_text:
+                continue
+
+            run = paragraph.add_run(segment_text)
+            if status != "equal":
+                run.font.color.rgb = RGBColor(255, 0, 0)
+
+    async def export_multiple_languages(self, project_id: str, target_languages: List[str], output_dir: str = "exports") -> List[ExportResult]:
         """
         批量导出多种语言的翻译结果
 
@@ -424,9 +453,7 @@ class DocumentExporter:
 
         try:
             for language in target_languages:
-                self.logger.info(
-                    f"Exporting project {project_id} to language {language}"
-                )
+                self.logger.info(f"Exporting project {project_id} to language {language}")
                 result = await self._export_project_translation_with_connection(
                     project_id=project_id,
                     target_language=language,
@@ -458,11 +485,7 @@ class DocumentExporter:
             chapter_ids = [chapter.id for chapter in chapters]
 
             # 获取这些章节的翻译语言
-            translations = (
-                await Translation.filter(chapter_id__in=chapter_ids)
-                .distinct()
-                .values_list("target_language", flat=True)
-            )
+            translations = await Translation.filter(chapter_id__in=chapter_ids).distinct().values_list("target_language", flat=True)
             target_languages = list(translations)
 
             for language in target_languages:
@@ -475,11 +498,7 @@ class DocumentExporter:
                 language_stats[language] = {
                     "total_chapters": chapters_count,
                     "translated_chapters": completed_translations,
-                    "completion_rate": (
-                        completed_translations / chapters_count * 100
-                        if chapters_count > 0
-                        else 0
-                    ),
+                    "completion_rate": (completed_translations / chapters_count * 100 if chapters_count > 0 else 0),
                 }
 
             return {
@@ -525,9 +544,7 @@ async def export_project_translation(
     )
 
 
-async def export_all_project_languages(
-    project_id: str, output_dir: str = "exports"
-) -> List[ExportResult]:
+async def export_all_project_languages(project_id: str, output_dir: str = "exports") -> List[ExportResult]:
     """
     便捷函数：导出项目所有目标语言的翻译
 
@@ -546,11 +563,7 @@ async def export_all_project_languages(
         chapter_ids = [chapter.id for chapter in chapters]
 
         # 获取这些章节的翻译语言
-        translations = (
-            await Translation.filter(chapter_id__in=chapter_ids)
-            .distinct()
-            .values_list("target_language", flat=True)
-        )
+        translations = await Translation.filter(chapter_id__in=chapter_ids).distinct().values_list("target_language", flat=True)
         target_languages = list(translations)
 
         if not target_languages:
