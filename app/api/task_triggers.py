@@ -182,11 +182,7 @@ async def trigger_chapter_extraction(payload: ChapterExtractionRequest):
     }
     chapter_ids = metadata.get("chapter_ids") or []
     if not chapter_ids:
-        chapter_ids = list(
-            await Chapter.filter(project_id=payload.project_id)
-            .order_by("chapter_number")
-            .values_list("id", flat=True)
-        )
+        chapter_ids = list(await Chapter.filter(project_id=payload.project_id).order_by("chapter_number").values_list("id", flat=True))
         metadata["chapter_ids"] = chapter_ids
     task = await _create_task(payload.project_id, TaskType.CHAPTER_SUMMARY_AND_CHARACTERS_EXTRACTION, metadata)
     celery_result = extract_chapters.delay(task.id)
@@ -216,8 +212,8 @@ async def trigger_chinese_to_english(payload: ChineseToEnglishRequest):
     if not project:
         return error_response("PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND)
 
-    if project.status != ProjectStatus.KNOWLEDGE_APPROVED.value:
-        return error_response("INVALID_PROJECT_STATUS", "项目状态不允许运行翻译任务")
+    # if project.status != ProjectStatus.KNOWLEDGE_APPROVED.value:
+    #     return error_response("INVALID_PROJECT_STATUS", "项目状态不允许运行翻译任务")
 
     options_dict = _build_translation_options(payload.options)
     metadata = {"project_id": payload.project_id, "chapter_ids": payload.chapter_ids, **options_dict}
@@ -294,8 +290,8 @@ async def trigger_english_to_multilingual(payload: EnglishToMultilingualRequest)
     if not project:
         return error_response("PROJECT_NOT_FOUND", "项目不存在", status_code=status.HTTP_404_NOT_FOUND)
 
-    if project.status not in _allowed_status_for_multilingual(project):
-        return error_response("INVALID_PROJECT_STATUS", "项目状态不允许运行多语种翻译任务")
+    # if project.status not in _allowed_status_for_multilingual(project):
+    #     return error_response("INVALID_PROJECT_STATUS", "项目状态不允许运行多语种翻译任务")
 
     task_data = await _start_multilingual_task(project, payload.chapter_ids, payload.target_language, payload.options)
     return success_response(data=task_data)
