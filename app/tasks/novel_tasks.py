@@ -528,21 +528,21 @@ async def translate_chapter_to_multilingual(
     except Exception:
         raise ValueError(f"项目 {project_id} 不存在")
 
-    # 验证项目状态 - 根据源语言调整要求
-    is_english_source = (project.source_language or "").lower() == "en"
+    # # 验证项目状态 - 根据源语言调整要求
+    # is_english_source = (project.source_language or "").lower() == "en"
 
-    if is_english_source:
-        allowed_status = {
-            ProjectStatus.DOCUMENT_PROCESSED.value,
-            ProjectStatus.EXTRACTING_KNOWLEDGE.value,
-            ProjectStatus.KNOWLEDGE_EXTRACTED.value,
-            ProjectStatus.KNOWLEDGE_APPROVED.value,
-        }
-        if project.status not in allowed_status:
-            raise ValueError(f"项目状态为 {project.status}，英文项目需要文档处理完成后才能启动翻译")
-    else:
-        if project.status != ProjectStatus.KNOWLEDGE_APPROVED.value:
-            raise ValueError(f"项目状态为 {project.status}，中文项目需要知识库审核通过后才能启动翻译")
+    # if is_english_source:
+    #     allowed_status = {
+    #         ProjectStatus.DOCUMENT_PROCESSED.value,
+    #         ProjectStatus.EXTRACTING_KNOWLEDGE.value,
+    #         ProjectStatus.KNOWLEDGE_EXTRACTED.value,
+    #         ProjectStatus.KNOWLEDGE_APPROVED.value,
+    #     }
+    #     if project.status not in allowed_status:
+    #         raise ValueError(f"项目状态为 {project.status}，英文项目需要文档处理完成后才能启动翻译")
+    # else:
+    #     if project.status != ProjectStatus.KNOWLEDGE_APPROVED.value:
+    #         raise ValueError(f"项目状态为 {project.status}，中文项目需要知识库审核通过后才能启动翻译")
 
     # 验证章节存在并准备英文文本
     chapters_with_english = []
