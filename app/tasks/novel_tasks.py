@@ -49,15 +49,14 @@ def celery_async_task(task_func):
         if args and len(args) > 0 and hasattr(self, "__dict__"):
             self.db_task_id = args[0]  # 第一个参数是数据库任务ID
 
-        # 尝试获取当前事件循环
+        # 检查是否已有运行中的事件循环（这是异常情况）
         try:
-            loop = asyncio.get_running_loop()
-            # 如果已有事件循环在运行，不能使用 asyncio.run()
-            # 这种情况理论上不应该发生在 Celery Worker 中
+            asyncio.get_running_loop()
+            # 如果执行到这里，说明有运行中的事件循环，不能使用 asyncio.run()
             logger.error("检测到正在运行的事件循环，这可能导致任务卡住")
             raise RuntimeError("不能在已运行的事件循环中使用 asyncio.run()")
         except RuntimeError:
-            # 没有运行的事件循环，这是正常情况
+            # 没有运行的事件循环，这是正常情况，继续执行
             pass
 
         # 执行异步任务
@@ -369,8 +368,13 @@ async def translate_chapter_to_english(
                 f"正在翻译第 {chapter.chapter_number} 章 ({index + 1}/{total_chapters})...",
             )
 
+            # 定义备用模型（当主模型失败时使用）
+            fallback_model = "x-ai/grok-4"
+            translation_result = None
+            used_model = ai_model  # 记录实际使用的模型
+
             try:
-                # 调用核心翻译逻辑（单章节）
+                # 第一次尝试：使用主模型翻译
                 translation_result = await translator.translate_chapter(
                     project_id=project_id,
                     chapter_number=chapter.chapter_number,
@@ -385,24 +389,64 @@ async def translate_chapter_to_english(
                     "chapter_number": chapter.chapter_number,
                     "success": True,
                     "translation_result": translation_result,
+                    "used_model": used_model,  # 记录使用的模型
                 }
                 translation_results.append(chapter_result)
                 successful_chapters.append(chapter.chapter_number)
 
-                logger.info(f"章节 {chapter.chapter_number} 翻译完成")
+                logger.info(f"章节 {chapter.chapter_number} 翻译完成，使用模型: {used_model}")
 
             except Exception as chapter_error:
-                logger.error(f"章节 {chapter.chapter_number} 翻译失败: {str(chapter_error)}")
+                logger.error(f"章节 {chapter.chapter_number} 使用模型 {ai_model} 翻译失败: {str(chapter_error)}")
 
-                # 记录失败的翻译
-                chapter_result = {
-                    "chapter_id": chapter.id,
-                    "chapter_number": chapter.chapter_number,
-                    "success": False,
-                    "error": str(chapter_error),
-                }
-                translation_results.append(chapter_result)
-                failed_chapters.append(chapter.chapter_number)
+                # 第二次尝试：使用备用模型重试
+                try:
+                    logger.info(f"章节 {chapter.chapter_number} 切换到备用模型 {fallback_model} 重试...")
+                    self.update_progress(
+                        chapter_progress_base,
+                        f"正在用备用模型重试第 {chapter.chapter_number} 章 ({index + 1}/{total_chapters})...",
+                    )
+
+                    translation_result = await translator.translate_chapter(
+                        project_id=project_id,
+                        chapter_number=chapter.chapter_number,
+                        ai_model=fallback_model,
+                        temperature=temperature,
+                        enable_optimization=enable_optimization,
+                    )
+
+                    used_model = fallback_model
+
+                    # 备用模型翻译成功
+                    chapter_result = {
+                        "chapter_id": chapter.id,
+                        "chapter_number": chapter.chapter_number,
+                        "success": True,
+                        "translation_result": translation_result,
+                        "used_model": used_model,
+                        "fallback_used": True,  # 标记使用了备用模型
+                        "original_error": str(chapter_error),  # 记录原始错误
+                    }
+                    translation_results.append(chapter_result)
+                    successful_chapters.append(chapter.chapter_number)
+
+                    logger.info(f"章节 {chapter.chapter_number} 使用备用模型 {fallback_model} 翻译成功")
+
+                except Exception as fallback_error:
+                    # 备用模型也失败了，最终标记为失败
+                    logger.error(f"章节 {chapter.chapter_number} 使用备用模型 {fallback_model} 也失败: {str(fallback_error)}")
+
+                    # 记录最终失败的翻译
+                    chapter_result = {
+                        "chapter_id": chapter.id,
+                        "chapter_number": chapter.chapter_number,
+                        "success": False,
+                        "error": f"主模型({ai_model})失败: {str(chapter_error)}; 备用模型({fallback_model})失败: {str(fallback_error)}",
+                        "primary_error": str(chapter_error),
+                        "fallback_error": str(fallback_error),
+                    }
+                    translation_results.append(chapter_result)
+                    failed_chapters.append(chapter.chapter_number)
 
         # 更新最终进度
         self.update_progress(95, "正在汇总翻译结果...")
@@ -629,8 +673,13 @@ async def translate_chapter_to_multilingual(
                 f"正在翻译章节 {chapter.chapter_number} 到{language_name}... ({chapter_index + 1}/{total_chapters})",
             )
 
+            # 定义备用模型（当主模型失败时使用）
+            fallback_model = "x-ai/grok-4"
+            translation_result = None
+            used_model = ai_model  # 记录实际使用的模型
+
             try:
-                # 调用核心翻译逻辑
+                # 第一次尝试：使用主模型翻译
                 translation_result = await translator.translate_chapter(
                     project_id=project_id,
                     chapter_number=chapter.chapter_number,
@@ -649,6 +698,7 @@ async def translate_chapter_to_multilingual(
                     "language": target_language,
                     "language_name": language_name,
                     "final_translation": final_translation,
+                    "used_model": used_model,  # 记录使用的模型
                     "translation_stages": {
                         "first_round": bool(translation_result.get("first_translation")),
                         "optimization": has_optimization,
@@ -667,30 +717,93 @@ async def translate_chapter_to_multilingual(
                         "language": target_language,
                         "language_name": language_name,
                         "translation_length": len(final_translation),
+                        "used_model": used_model,
                     }
                 )
 
-                logger.info(f"章节 {chapter.chapter_number} 翻译到{language_name}成功，长度: {len(final_translation)}")
+                logger.info(f"章节 {chapter.chapter_number} 翻译到{language_name}成功，长度: {len(final_translation)}，使用模型: {used_model}")
 
             except Exception as translation_error:
-                logger.error(f"章节 {chapter.chapter_number} 翻译到{language_name}失败: {str(translation_error)}")
+                logger.error(f"章节 {chapter.chapter_number} 使用模型 {ai_model} 翻译到{language_name}失败: {str(translation_error)}")
 
-                chapter_result["translation"] = {
-                    "success": False,
-                    "language": target_language,
-                    "language_name": language_name,
-                    "error": str(translation_error),
-                }
+                # 第二次尝试：使用备用模型重试
+                try:
+                    logger.info(f"章节 {chapter.chapter_number} 切换到备用模型 {fallback_model} 重试...")
+                    self.update_progress(
+                        current_progress,
+                        f"正在用备用模型重试章节 {chapter.chapter_number} 到{language_name}... ({chapter_index + 1}/{total_chapters})",
+                    )
 
-                batch_failed_translations.append(
-                    {
-                        "chapter_id": chapter.id,
-                        "chapter_number": chapter.chapter_number,
+                    translation_result = await translator.translate_chapter(
+                        project_id=project_id,
+                        chapter_number=chapter.chapter_number,
+                        target_language=target_language,
+                        ai_model=fallback_model,
+                        temperature=temperature,
+                        enable_optimization=enable_optimization,
+                    )
+
+                    used_model = fallback_model
+
+                    # 备用模型翻译成功
+                    final_translation = translation_result.get("final_translation", "")
+                    has_optimization = "optimized_translation" in translation_result
+
+                    chapter_result["translation"] = {
+                        "success": True,
                         "language": target_language,
                         "language_name": language_name,
-                        "error": str(translation_error),
+                        "final_translation": final_translation,
+                        "used_model": used_model,
+                        "fallback_used": True,  # 标记使用了备用模型
+                        "original_error": str(translation_error),  # 记录原始错误
+                        "translation_stages": {
+                            "first_round": bool(translation_result.get("first_translation")),
+                            "optimization": has_optimization,
+                        },
+                        "text_statistics": {
+                            "source_length": len(english_text),
+                            "target_length": len(final_translation),
+                            "length_ratio": (round(len(final_translation) / len(english_text), 2) if len(english_text) > 0 else 0),
+                        },
                     }
-                )
+
+                    batch_successful_translations.append(
+                        {
+                            "chapter_id": chapter.id,
+                            "chapter_number": chapter.chapter_number,
+                            "language": target_language,
+                            "language_name": language_name,
+                            "translation_length": len(final_translation),
+                            "used_model": used_model,
+                            "fallback_used": True,
+                        }
+                    )
+
+                    logger.info(f"章节 {chapter.chapter_number} 使用备用模型 {fallback_model} 翻译到{language_name}成功，长度: {len(final_translation)}")
+
+                except Exception as fallback_error:
+                    # 备用模型也失败了，最终标记为失败
+                    logger.error(f"章节 {chapter.chapter_number} 使用备用模型 {fallback_model} 翻译到{language_name}也失败: {str(fallback_error)}")
+
+                    chapter_result["translation"] = {
+                        "success": False,
+                        "language": target_language,
+                        "language_name": language_name,
+                        "error": f"主模型({ai_model})失败: {str(translation_error)}; 备用模型({fallback_model})失败: {str(fallback_error)}",
+                        "primary_error": str(translation_error),
+                        "fallback_error": str(fallback_error),
+                    }
+
+                    batch_failed_translations.append(
+                        {
+                            "chapter_id": chapter.id,
+                            "chapter_number": chapter.chapter_number,
+                            "language": target_language,
+                            "language_name": language_name,
+                            "error": f"主模型({ai_model})失败: {str(translation_error)}; 备用模型({fallback_model})失败: {str(fallback_error)}",
+                        }
+                    )
 
             # 将当前章节的翻译结果添加到批量结果中
             batch_translation_results.append(chapter_result)
