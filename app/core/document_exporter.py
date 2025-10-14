@@ -86,6 +86,8 @@ class DocumentExporter:
         """
         导出项目翻译结果为Word文档
 
+        注意：假设数据库连接已由调用者管理（如 Celery 任务的 @with_db_connection 装饰器）
+
         Args:
             project_id: 项目ID
             target_language: 目标语言代码
@@ -95,17 +97,13 @@ class DocumentExporter:
         Returns:
             ExportResult: 导出结果
         """
-        initialized_here = await _ensure_connection()
-        try:
-            return await self._export_project_translation_with_connection(
-                project_id=project_id,
-                target_language=target_language,
-                output_dir=output_dir,
-                filename=filename,
-            )
-        finally:
-            if initialized_here:
-                await Tortoise.close_connections()
+        # 直接执行导出逻辑，不再管理数据库连接
+        return await self._export_project_translation_with_connection(
+            project_id=project_id,
+            target_language=target_language,
+            output_dir=output_dir,
+            filename=filename,
+        )
 
     async def _export_project_translation_with_connection(
         self,
@@ -471,6 +469,8 @@ class DocumentExporter:
         """
         批量导出多种语言的翻译结果
 
+        注意：假设数据库连接已由调用者管理
+
         Args:
             project_id: 项目ID
             target_languages: 目标语言列表
@@ -480,27 +480,25 @@ class DocumentExporter:
             List[ExportResult]: 导出结果列表
         """
         results = []
-        initialized_here = await _ensure_connection()
 
-        try:
-            for language in target_languages:
-                self.logger.info(f"Exporting project {project_id} to language {language}")
-                result = await self._export_project_translation_with_connection(
-                    project_id=project_id,
-                    target_language=language,
-                    output_dir=output_dir,
-                    filename=None,
-                )
-                results.append(result)
+        for language in target_languages:
+            self.logger.info(f"Exporting project {project_id} to language {language}")
+            result = await self._export_project_translation_with_connection(
+                project_id=project_id,
+                target_language=language,
+                output_dir=output_dir,
+                filename=None,
+            )
+            results.append(result)
 
-            return results
-        finally:
-            if initialized_here:
-                await Tortoise.close_connections()
+        return results
 
     async def get_export_stats(self, project_id: str) -> Dict[str, Any]:
-        """获取项目导出统计信息"""
-        initialized_here = await _ensure_connection()
+        """
+        获取项目导出统计信息
+
+        注意：假设数据库连接已由调用者管理
+        """
         try:
             project = await Project.get_or_none(id=project_id)
             if not project:
@@ -542,9 +540,6 @@ class DocumentExporter:
         except Exception as e:
             self.logger.error(f"Failed to get export stats: {str(e)}")
             return {"error": str(e)}
-        finally:
-            if initialized_here:
-                await Tortoise.close_connections()
 
 
 # 便捷函数
@@ -579,6 +574,8 @@ async def export_all_project_languages(project_id: str, output_dir: str = "expor
     """
     便捷函数：导出项目所有目标语言的翻译
 
+    注意：此函数会自行管理数据库连接，可独立调用
+
     Args:
         project_id: 项目ID
         output_dir: 输出目录
@@ -586,6 +583,7 @@ async def export_all_project_languages(project_id: str, output_dir: str = "expor
     Returns:
         List[ExportResult]: 导出结果列表
     """
+    # 这是一个独立的便捷函数，需要管理自己的数据库连接
     initialized_here = await _ensure_connection()
 
     try:
@@ -601,6 +599,7 @@ async def export_all_project_languages(project_id: str, output_dir: str = "expor
             return []
 
         exporter = DocumentExporter()
+        # export_multiple_languages 不管理连接，这里连接已经初始化
         return await exporter.export_multiple_languages(
             project_id=project_id,
             target_languages=target_languages,

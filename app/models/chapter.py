@@ -35,6 +35,13 @@ class Chapter(BaseModel):
 
     class Meta:
         table = "chapters"
+        # 索引定义：提升导出和查询性能
+        indexes = [
+            # 单字段索引：按项目查询章节
+            ("project_id",),
+            # 复合索引：按项目查询并按章节号排序（用于导出）
+            ("project_id", "chapter_number"),
+        ]
 
     async def fetch_translated_languages(self) -> list[str]:
         """获取已完成翻译的语种列表"""

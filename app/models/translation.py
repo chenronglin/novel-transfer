@@ -35,3 +35,14 @@ class Translation(BaseModel):
 
     class Meta:
         table = "translations"
+        # 索引定义：大幅提升导出性能
+        indexes = [
+            # 单字段索引：按章节查询翻译
+            ("chapter_id",),
+            # 单字段索引：按目标语言查询
+            ("target_language",),
+            # 单字段索引：按状态查询
+            ("status",),
+            # 复合索引：导出最常用的查询组合（chapter_id + target_language + status）
+            ("chapter_id", "target_language", "status"),
+        ]

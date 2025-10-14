@@ -20,10 +20,12 @@ logger = logging.getLogger(__name__)
 def with_db_connection(func):
     """
     装饰器：为异步函数提供数据库连接管理
+    注意：此装饰器应该放在 @celery_async_task 下面（先应用）
     """
 
     @wraps(func)
     async def wrapper(*args, **kwargs):
+        # 注意：args[0] 是 self（任务实例），args[1] 开始才是实际参数
         # 初始化数据库连接
         await Tortoise.init(db_url=settings.database_url, modules={"models": ["app.models"]})
         try:
@@ -38,7 +40,7 @@ def with_db_connection(func):
 def celery_async_task(task_func):
     """
     装饰器：将异步函数包装为Celery同步任务
-    保持简单，让 Celery 自然调用生命周期回调
+    兼容已有事件循环的情况
     """
 
     @wraps(task_func)
@@ -46,6 +48,17 @@ def celery_async_task(task_func):
         # 确保设置 db_task_id，便于生命周期方法使用
         if args and len(args) > 0 and hasattr(self, "__dict__"):
             self.db_task_id = args[0]  # 第一个参数是数据库任务ID
+
+        # 尝试获取当前事件循环
+        try:
+            loop = asyncio.get_running_loop()
+            # 如果已有事件循环在运行，不能使用 asyncio.run()
+            # 这种情况理论上不应该发生在 Celery Worker 中
+            logger.error("检测到正在运行的事件循环，这可能导致任务卡住")
+            raise RuntimeError("不能在已运行的事件循环中使用 asyncio.run()")
+        except RuntimeError:
+            # 没有运行的事件循环，这是正常情况
+            pass
 
         # 执行异步任务
         return asyncio.run(task_func(self, *args, **kwargs))
