@@ -373,6 +373,32 @@ async def translate_chapter_to_english(
             translation_result = None
             used_model = ai_model  # 记录实际使用的模型
 
+            # 获取原文长度，用于质量检查
+            original_length = len(chapter.original_text or "")
+            min_valid_length = int(original_length * 0.1)  # 最小有效长度为原文的10%
+
+            # 定义翻译质量检查函数
+            def is_translation_valid(result: Dict[str, Any]) -> tuple[bool, str]:
+                """检查翻译质量是否合格
+
+                Returns:
+                    (is_valid, error_message): 是否合格和错误信息
+                """
+                if not result:
+                    return False, "翻译结果为空"
+
+                final_text = result.get("final_translation", "")
+                if not final_text or not final_text.strip():
+                    return False, "翻译内容为空"
+
+                translation_length = len(final_text.strip())
+                if translation_length < min_valid_length:
+                    return False, f"翻译内容过短（{translation_length}字符 < {min_valid_length}字符，原文{original_length}字符的10%）"
+
+                return True, ""
+
+            primary_error = None  # 记录主模型的错误
+
             try:
                 # 第一次尝试：使用主模型翻译
                 translation_result = await translator.translate_chapter(
@@ -383,7 +409,13 @@ async def translate_chapter_to_english(
                     enable_optimization=enable_optimization,
                 )
 
-                # 记录成功的翻译
+                # 检查翻译质量
+                is_valid, error_msg = is_translation_valid(translation_result)
+                if not is_valid:
+                    # 翻译质量不合格，触发重试
+                    raise ValueError(f"翻译质量检查失败: {error_msg}")
+
+                # 翻译质量合格，记录成功
                 chapter_result = {
                     "chapter_id": chapter.id,
                     "chapter_number": chapter.chapter_number,
@@ -397,7 +429,8 @@ async def translate_chapter_to_english(
                 logger.info(f"章节 {chapter.chapter_number} 翻译完成，使用模型: {used_model}")
 
             except Exception as chapter_error:
-                logger.error(f"章节 {chapter.chapter_number} 使用模型 {ai_model} 翻译失败: {str(chapter_error)}")
+                primary_error = str(chapter_error)
+                logger.error(f"章节 {chapter.chapter_number} 使用模型 {ai_model} 翻译失败: {primary_error}")
 
                 # 第二次尝试：使用备用模型重试
                 try:
@@ -415,9 +448,15 @@ async def translate_chapter_to_english(
                         enable_optimization=enable_optimization,
                     )
 
+                    # 检查备用模型的翻译质量
+                    is_valid, error_msg = is_translation_valid(translation_result)
+                    if not is_valid:
+                        # 备用模型翻译质量也不合格
+                        raise ValueError(f"翻译质量检查失败: {error_msg}")
+
                     used_model = fallback_model
 
-                    # 备用模型翻译成功
+                    # 备用模型翻译成功且质量合格
                     chapter_result = {
                         "chapter_id": chapter.id,
                         "chapter_number": chapter.chapter_number,
@@ -425,7 +464,7 @@ async def translate_chapter_to_english(
                         "translation_result": translation_result,
                         "used_model": used_model,
                         "fallback_used": True,  # 标记使用了备用模型
-                        "original_error": str(chapter_error),  # 记录原始错误
+                        "original_error": primary_error,  # 记录原始错误
                     }
                     translation_results.append(chapter_result)
                     successful_chapters.append(chapter.chapter_number)
@@ -441,8 +480,8 @@ async def translate_chapter_to_english(
                         "chapter_id": chapter.id,
                         "chapter_number": chapter.chapter_number,
                         "success": False,
-                        "error": f"主模型({ai_model})失败: {str(chapter_error)}; 备用模型({fallback_model})失败: {str(fallback_error)}",
-                        "primary_error": str(chapter_error),
+                        "error": f"主模型({ai_model})失败: {primary_error}; 备用模型({fallback_model})失败: {str(fallback_error)}",
+                        "primary_error": primary_error,
                         "fallback_error": str(fallback_error),
                     }
                     translation_results.append(chapter_result)
@@ -678,6 +717,32 @@ async def translate_chapter_to_multilingual(
             translation_result = None
             used_model = ai_model  # 记录实际使用的模型
 
+            # 获取原文长度，用于质量检查
+            original_length = len(english_text or "")
+            min_valid_length = int(original_length * 0.1)  # 最小有效长度为原文的10%
+
+            # 定义翻译质量检查函数
+            def is_translation_valid(result: Dict[str, Any]) -> tuple[bool, str]:
+                """检查翻译质量是否合格
+
+                Returns:
+                    (is_valid, error_message): 是否合格和错误信息
+                """
+                if not result:
+                    return False, "翻译结果为空"
+
+                final_text = result.get("final_translation", "")
+                if not final_text or not final_text.strip():
+                    return False, "翻译内容为空"
+
+                translation_length = len(final_text.strip())
+                if translation_length < min_valid_length:
+                    return False, f"翻译内容过短（{translation_length}字符 < {min_valid_length}字符，原文{original_length}字符的10%）"
+
+                return True, ""
+
+            primary_error = None  # 记录主模型的错误
+
             try:
                 # 第一次尝试：使用主模型翻译
                 translation_result = await translator.translate_chapter(
@@ -688,6 +753,12 @@ async def translate_chapter_to_multilingual(
                     temperature=temperature,
                     enable_optimization=enable_optimization,
                 )
+
+                # 检查翻译质量
+                is_valid, error_msg = is_translation_valid(translation_result)
+                if not is_valid:
+                    # 翻译质量不合格，触发重试
+                    raise ValueError(f"翻译质量检查失败: {error_msg}")
 
                 # 统计翻译信息
                 final_translation = translation_result.get("final_translation", "")
@@ -724,7 +795,8 @@ async def translate_chapter_to_multilingual(
                 logger.info(f"章节 {chapter.chapter_number} 翻译到{language_name}成功，长度: {len(final_translation)}，使用模型: {used_model}")
 
             except Exception as translation_error:
-                logger.error(f"章节 {chapter.chapter_number} 使用模型 {ai_model} 翻译到{language_name}失败: {str(translation_error)}")
+                primary_error = str(translation_error)
+                logger.error(f"章节 {chapter.chapter_number} 使用模型 {ai_model} 翻译到{language_name}失败: {primary_error}")
 
                 # 第二次尝试：使用备用模型重试
                 try:
@@ -743,9 +815,15 @@ async def translate_chapter_to_multilingual(
                         enable_optimization=enable_optimization,
                     )
 
+                    # 检查备用模型的翻译质量
+                    is_valid, error_msg = is_translation_valid(translation_result)
+                    if not is_valid:
+                        # 备用模型翻译质量也不合格
+                        raise ValueError(f"翻译质量检查失败: {error_msg}")
+
                     used_model = fallback_model
 
-                    # 备用模型翻译成功
+                    # 备用模型翻译成功且质量合格
                     final_translation = translation_result.get("final_translation", "")
                     has_optimization = "optimized_translation" in translation_result
 
@@ -756,7 +834,7 @@ async def translate_chapter_to_multilingual(
                         "final_translation": final_translation,
                         "used_model": used_model,
                         "fallback_used": True,  # 标记使用了备用模型
-                        "original_error": str(translation_error),  # 记录原始错误
+                        "original_error": primary_error,  # 记录原始错误
                         "translation_stages": {
                             "first_round": bool(translation_result.get("first_translation")),
                             "optimization": has_optimization,
@@ -790,8 +868,8 @@ async def translate_chapter_to_multilingual(
                         "success": False,
                         "language": target_language,
                         "language_name": language_name,
-                        "error": f"主模型({ai_model})失败: {str(translation_error)}; 备用模型({fallback_model})失败: {str(fallback_error)}",
-                        "primary_error": str(translation_error),
+                        "error": f"主模型({ai_model})失败: {primary_error}; 备用模型({fallback_model})失败: {str(fallback_error)}",
+                        "primary_error": primary_error,
                         "fallback_error": str(fallback_error),
                     }
 
@@ -801,7 +879,7 @@ async def translate_chapter_to_multilingual(
                             "chapter_number": chapter.chapter_number,
                             "language": target_language,
                             "language_name": language_name,
-                            "error": f"主模型({ai_model})失败: {str(translation_error)}; 备用模型({fallback_model})失败: {str(fallback_error)}",
+                            "error": f"主模型({ai_model})失败: {primary_error}; 备用模型({fallback_model})失败: {str(fallback_error)}",
                         }
                     )
 
