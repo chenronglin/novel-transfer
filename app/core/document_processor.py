@@ -367,9 +367,11 @@ class DocumentProcessor:
 
         patterns = [
             r"^第[一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟0-9]+章[ \t]*[^\n]*",
+            r"^[一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟0-9]+章[ \t]*[^\n]*",
             r"^(?:Chapter|CHAPTER)\s+[0-9IVXLC]+[ \t]*[^\n]*",
             r"^(?:Chapter|CHAPTER)\s+[A-Za-z]+[ \t]*[^\n]*",
             r"^番外[^\n]*",
+            r"^尾声[^\n]*",
         ]
         found = []
         for pat in patterns:
