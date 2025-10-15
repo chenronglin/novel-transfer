@@ -21,18 +21,23 @@ def with_db_connection(func):
     """
     装饰器：为异步函数提供数据库连接管理
     注意：此装饰器应该放在 @celery_async_task 下面（先应用）
+
+    重要：此装饰器负责整个任务的数据库连接生命周期，
+    任务内部的 update_progress 调用会复用这个连接，不会创建新连接。
     """
 
     @wraps(func)
     async def wrapper(*args, **kwargs):
         # 注意：args[0] 是 self（任务实例），args[1] 开始才是实际参数
-        # 初始化数据库连接
+        # 初始化数据库连接（整个任务共享）
         await Tortoise.init(db_url=settings.database_url, modules={"models": ["app.models"]})
+        logger.debug(f"Tortoise-ORM 初始化完成，开始执行任务: {func.__name__}")
         try:
             return await func(*args, **kwargs)
         finally:
-            # 关闭数据库连接
+            # 关闭数据库连接（任务完成后）
             await Tortoise.close_connections()
+            logger.debug(f"Tortoise-ORM shutdown，任务执行完成: {func.__name__}")
 
     return wrapper
 
@@ -491,24 +496,28 @@ async def translate_chapter_to_english(
         self.update_progress(95, "正在汇总翻译结果...")
         self.update_progress(100, f"批量翻译完成，成功: {len(successful_chapters)}/{total_chapters}")
 
-        # 检查是否所有章节都已翻译完成
-        project = await Project.get(id=project_id)
-        if project.chapter_count and project.chapter_count > 0:
-            # 统计已翻译的章节数量
-            from app.models import Translation
+        # 使用事务检查并更新项目状态，避免并发冲突
+        from tortoise.transactions import in_transaction
 
-            # 统计已翻译的不重复章节数量
-            translated_chapter_ids = await Translation.filter(
-                chapter__project_id=project_id,
-                target_language="en",
-                status="completed",
-            ).values_list("chapter_id", flat=True)
-            translated_chapters_count = len(set(translated_chapter_ids))
+        async with in_transaction() as conn:
+            # 重新获取项目（使用事务连接）
+            project = await Project.get(id=project_id, using_db=conn)
+            if project.chapter_count and project.chapter_count > 0:
+                # 统计已翻译的章节数量
+                from app.models import Translation
 
-            if translated_chapters_count >= project.chapter_count:
-                project.status = ProjectStatus.CLOSED.value
-                await project.save()
-                logger.info(f"项目 {project_id} 所有英文章节已翻译完成，状态更新为 CLOSED")
+                # 统计已翻译的不重复章节数量（使用事务连接）
+                translated_chapter_ids = await Translation.filter(
+                    chapter__project_id=project_id,
+                    target_language="en",
+                    status="completed",
+                ).using_db(conn).values_list("chapter_id", flat=True)
+                translated_chapters_count = len(set(translated_chapter_ids))
+
+                if translated_chapters_count >= project.chapter_count:
+                    project.status = ProjectStatus.CLOSED.value
+                    await project.save(using_db=conn)
+                    logger.info(f"项目 {project_id} 所有英文章节已翻译完成，状态更新为 CLOSED")
 
         # 计算统计信息
         total_words = sum(len(result["translation_result"].get("final_translation", "")) for result in translation_results if result["success"])
@@ -893,24 +902,28 @@ async def translate_chapter_to_multilingual(
             f"单语种翻译完成，成功: {len(batch_successful_translations)}/{total_tasks}",
         )
 
-        # 检查是否所有章节都已翻译完成
-        project = await Project.get(id=project_id)
-        if project.chapter_count and project.chapter_count > 0:
-            # 统计已翻译的章节数量
-            from app.models import Translation
+        # 使用事务检查并更新项目状态，避免并发冲突
+        from tortoise.transactions import in_transaction
 
-            # 统计已翻译的不重复章节数量
-            translated_chapter_ids = await Translation.filter(
-                chapter__project_id=project_id,
-                target_language=target_language,
-                status="completed",
-            ).values_list("chapter_id", flat=True)
-            translated_chapters_count = len(set(translated_chapter_ids))
+        async with in_transaction() as conn:
+            # 重新获取项目（使用事务连接）
+            project = await Project.get(id=project_id, using_db=conn)
+            if project.chapter_count and project.chapter_count > 0:
+                # 统计已翻译的章节数量
+                from app.models import Translation
 
-            if translated_chapters_count >= project.chapter_count:
-                project.status = ProjectStatus.CLOSED.value
-                await project.save()
-                logger.info(f"项目 {project_id} 所有 {target_language} 章节已翻译完成，状态更新为 CLOSED")
+                # 统计已翻译的不重复章节数量（使用事务连接）
+                translated_chapter_ids = await Translation.filter(
+                    chapter__project_id=project_id,
+                    target_language=target_language,
+                    status="completed",
+                ).using_db(conn).values_list("chapter_id", flat=True)
+                translated_chapters_count = len(set(translated_chapter_ids))
+
+                if translated_chapters_count >= project.chapter_count:
+                    project.status = ProjectStatus.CLOSED.value
+                    await project.save(using_db=conn)
+                    logger.info(f"项目 {project_id} 所有 {target_language} 章节已翻译完成，状态更新为 CLOSED")
 
         # 计算成功率
         success_rate = (len(batch_successful_translations) / total_tasks * 100) if total_tasks > 0 else 0

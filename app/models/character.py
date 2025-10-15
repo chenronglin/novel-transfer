@@ -30,3 +30,12 @@ class Character(BaseModel):
 
     class Meta:
         table = "characters"
+        # 唯一约束：同一项目中角色名称不能重复
+        unique_together = (("project_id", "name"),)
+        # 索引定义：提升查询性能
+        indexes = [
+            # 单字段索引：按项目查询角色
+            ("project_id",),
+            # 复合索引：按项目和名称查询（用于查重）
+            ("project_id", "name"),
+        ]

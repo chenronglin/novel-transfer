@@ -282,7 +282,7 @@ class ChineseToEnglishTranslator:
         status: str = "completed",
     ) -> Translation:
         """
-        保存翻译结果到数据库
+        保存翻译结果到数据库（使用原子操作避免并发冲突）
 
         Args:
             chapter_id: 章节ID
@@ -299,11 +299,21 @@ class ChineseToEnglishTranslator:
         logger.info(f"保存翻译结果到数据库，章节ID: {chapter_id}, 目标语言: {target_language}, 状态: {status}")
 
         try:
-            # 检查是否已存在翻译记录
-            translation = await Translation.filter(chapter_id=chapter_id, target_language=target_language).first()
+            # 使用 get_or_create 原子操作，避免并发插入冲突
+            translation, created = await Translation.get_or_create(
+                chapter_id=chapter_id,
+                target_language=target_language,
+                defaults={
+                    "first_round_translation": first_translation,
+                    "optimized_translation": optimized_translation,
+                    "translated_text": final_translation,
+                    "translation_model": ai_model,
+                    "status": status,
+                }
+            )
 
-            if translation:
-                # 更新现有记录
+            if not created:
+                # 记录已存在，更新字段
                 translation.first_round_translation = first_translation
                 if optimized_translation:
                     translation.optimized_translation = optimized_translation
@@ -313,16 +323,6 @@ class ChineseToEnglishTranslator:
                 await translation.save()
                 logger.info(f"更新现有翻译记录，ID: {translation.id}")
             else:
-                # 创建新记录
-                translation = await Translation.create(
-                    chapter_id=chapter_id,
-                    target_language=target_language,
-                    first_round_translation=first_translation,
-                    optimized_translation=optimized_translation,
-                    translated_text=final_translation,
-                    translation_model=ai_model,
-                    status=status,
-                )
                 logger.info(f"创建新翻译记录，ID: {translation.id}")
 
             return translation

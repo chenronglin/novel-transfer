@@ -28,4 +28,12 @@ class Terminology(BaseModel):
 
     class Meta:
         table = "terminologies"
-        # 注：unique_together约束在SQL中通过应用层逻辑处理
+        # 唯一约束：同一项目中术语不能重复
+        unique_together = (("project_id", "term"),)
+        # 索引定义：提升查询性能
+        indexes = [
+            # 单字段索引：按项目查询术语
+            ("project_id",),
+            # 复合索引：按项目和术语查询（用于查重）
+            ("project_id", "term"),
+        ]

@@ -274,7 +274,7 @@ class ChapterSummaryAndCharactersExtractor:
 
     async def _save_character_if_not_exists(self, project_id: str, char_name: str, char_info: Dict[str, Any], first_appearance_chapter: int) -> bool:
         """
-        保存角色到数据库（如果name相同则忽略）
+        保存角色到数据库（使用原子操作，如果name相同则忽略）
         同时处理别名，将别名的zh和en作为独立角色记录保存
 
         Returns:
@@ -283,24 +283,24 @@ class ChapterSummaryAndCharactersExtractor:
         try:
             created_count = 0
 
-            # 检查主角色是否已存在
-            existing_character = await Character.filter(project_id=project_id, name=char_name).first()
+            # 使用 get_or_create 原子操作创建主角色
+            notes_info = {"role": char_info.get("role", "次要角色"), "aliases": char_info.get("aliases", []), "type": "main_character"}
 
-            if existing_character:
-                logger.info(f"角色 '{char_name}' 已存在，跳过创建")
-            else:
-                # 创建主角色，将角色信息保存在notes字段中
-                notes_info = {"role": char_info.get("role", "次要角色"), "aliases": char_info.get("aliases", []), "type": "main_character"}
+            character, created = await Character.get_or_create(
+                project_id=project_id,
+                name=char_name,
+                defaults={
+                    "translation": char_info.get("english_name", ""),
+                    "first_appearance_chapter": first_appearance_chapter,
+                    "notes": str(notes_info),
+                }
+            )
 
-                character = await Character.create(
-                    project_id=project_id,
-                    name=char_name,
-                    translation=char_info.get("english_name", ""),
-                    first_appearance_chapter=first_appearance_chapter,
-                    notes=str(notes_info),  # 将额外信息存储在notes字段
-                )
+            if created:
                 logger.info(f"新创建角色: {character.name}")
                 created_count += 1
+            else:
+                logger.info(f"角色 '{char_name}' 已存在，跳过创建")
 
             # 处理别名：将别名的zh和en作为独立角色记录保存
             aliases = char_info.get("aliases", [])
@@ -312,16 +312,19 @@ class ChapterSummaryAndCharactersExtractor:
 
                         # 保存中文别名作为角色（如果不为空且不重复）
                         if zh_name and zh_name != char_name:
-                            if not await Character.filter(project_id=project_id, name=zh_name).exists():
-                                alias_notes = {"type": "alias", "original_character": char_name, "alias_info": alias}
+                            alias_notes = {"type": "alias", "original_character": char_name, "alias_info": alias}
 
-                                await Character.create(
-                                    project_id=project_id,
-                                    name=zh_name,
-                                    translation=en_name,
-                                    first_appearance_chapter=first_appearance_chapter,
-                                    notes=str(alias_notes),  # 标识这是别名角色
-                                )
+                            alias_char, alias_created = await Character.get_or_create(
+                                project_id=project_id,
+                                name=zh_name,
+                                defaults={
+                                    "translation": en_name,
+                                    "first_appearance_chapter": first_appearance_chapter,
+                                    "notes": str(alias_notes),
+                                }
+                            )
+
+                            if alias_created:
                                 logger.info(f"新创建别名角色: {zh_name} -> {en_name}")
                                 created_count += 1
                             else:
@@ -335,29 +338,28 @@ class ChapterSummaryAndCharactersExtractor:
 
     async def _save_terminology_if_not_exists(self, project_id: str, term: str, translation: str) -> bool:
         """
-        保存术语到数据库（如果term相同则忽略）
+        保存术语到数据库（使用原子操作，如果term相同则忽略）
 
         Returns:
             bool: True表示新创建，False表示已存在被忽略
         """
         try:
-            # 检查术语是否已存在
-            existing_terminology = await Terminology.filter(project_id=project_id, term=term).first()
-
-            if existing_terminology:
-                logger.info(f"术语 '{term}' 已存在，跳过创建")
-                return False
-
-            # 创建新术语
-            terminology = await Terminology.create(
+            # 使用 get_or_create 原子操作创建术语
+            terminology, created = await Terminology.get_or_create(
                 project_id=project_id,
                 term=term,
-                translation=translation,
-                description="",  # 描述可以后续更新
+                defaults={
+                    "translation": translation,
+                    "description": "",  # 描述可以后续更新
+                }
             )
 
-            logger.info(f"新创建术语: {terminology.term} -> {terminology.translation}")
-            return True
+            if created:
+                logger.info(f"新创建术语: {terminology.term} -> {terminology.translation}")
+                return True
+            else:
+                logger.info(f"术语 '{term}' 已存在，跳过创建")
+                return False
 
         except Exception as e:
             logger.error(f"保存术语 {term} 失败: {str(e)}")
