@@ -1,31 +1,88 @@
 #!/usr/bin/env python3
 """
-Celery Worker 管理脚本
-支持启动虚拟环境、启动和停止worker功能
-适配uv工具和项目正确的队列配置
+Celery Worker 管理腳本
+現在支援根據任務長短拆分兩組 Worker：
+- fast：document_processing、postprocessing（短任務，秒級響應）
+- slow：knowledge_extraction、translation（長任務，可達數小時）
+可單獨啟停指定 profile，便於資源調度
 """
 
-import sys
-import os
-import subprocess
-import signal
-import time
 import argparse
+import json
+import os
+import platform
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Dict, List, Optional
 
-# 获取项目根目录
+# 專案基本路徑
 PROJECT_ROOT = Path(__file__).parent.parent
 VENV_PATH = PROJECT_ROOT / ".venv"
 VENV_PYTHON = VENV_PATH / "bin" / "python"
-VENV_ACTIVATE = VENV_PATH / "bin" / "activate"
 PID_FILE = PROJECT_ROOT / "celery_worker.pid"
+LOGS_DIR = PROJECT_ROOT / "storage" / "logs"
+CELERY_APP = "app.tasks.celery_app"
+NODE_NAME = platform.node() or "local"
 
-# 添加项目路径到Python路径
-sys.path.insert(0, str(PROJECT_ROOT))
+# 將專案加入 Python 路徑
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 
-def check_uv_available():
-    """检查uv命令是否可用"""
+@dataclass(frozen=True)
+class WorkerProfile:
+    """Worker 配置模型"""
+
+    name: str
+    description: str
+    queues: List[str]
+    concurrency: int
+    max_tasks_per_child: int
+    soft_time_limit: Optional[int] = None
+    time_limit: Optional[int] = None
+    prefetch_multiplier: Optional[int] = None
+
+    @property
+    def log_file(self) -> Path:
+        """對應的日誌文件"""
+        return LOGS_DIR / f"worker_{self.name}.log"
+
+    @property
+    def hostname(self) -> str:
+        """Celery 節點名稱"""
+        return f"{self.name}@{NODE_NAME}"
+
+
+WORKER_PROFILES: Dict[str, WorkerProfile] = {
+    "fast": WorkerProfile(
+        name="fast",
+        description="短任務隊列（document_processing, postprocessing）",
+        queues=["document_processing", "postprocessing"],
+        concurrency=4,
+        max_tasks_per_child=400,
+        soft_time_limit=120,
+        time_limit=180,
+        prefetch_multiplier=4,
+    ),
+    "slow": WorkerProfile(
+        name="slow",
+        description="長任務隊列（knowledge_extraction, translation）",
+        queues=["knowledge_extraction", "translation"],
+        concurrency=16,
+        max_tasks_per_child=5,
+        soft_time_limit=28800,  # 8 小時
+        time_limit=29400,  # 再預留 10 分鐘處理收尾
+        prefetch_multiplier=1,
+    ),
+}
+
+
+def check_uv_available() -> bool:
+    """檢查 uv 命令是否可用"""
     try:
         result = subprocess.run(["uv", "--version"], capture_output=True, text=True)
         return result.returncode == 0
@@ -33,347 +90,462 @@ def check_uv_available():
         return False
 
 
-def check_venv():
-    """检查虚拟环境是否存在（支持uv和标准venv）"""
-    # 首先检查是否有uv工具
+def check_venv() -> bool:
+    """檢查虛擬環境或 uv 是否就緒"""
     if check_uv_available():
-        # 使用uv运行，不需要虚拟环境检查
         return True
 
-    # 检查标准虚拟环境
-    if not VENV_PATH.exists():
-        print(f"❌ 虚拟环境不存在: {VENV_PATH}")
-        print("请先创建虚拟环境或安装uv工具:")
-        print(f"  方法1: python -m venv {VENV_PATH}")
-        print("  方法2: pip install uv")
-        return False
-
     if not VENV_PYTHON.exists():
-        print(f"❌ 虚拟环境Python不存在: {VENV_PYTHON}")
+        print("❌ 未找到虛擬環境，請執行 `uv venv` 或 `python -m venv .venv`")
         return False
-
     return True
 
 
-def get_worker_pid():
-    """获取worker进程ID"""
-    if PID_FILE.exists():
+def load_pid_map() -> Dict[str, int]:
+    """讀取 PID 映射，兼容舊版單 PID 格式"""
+    if not PID_FILE.exists():
+        return {}
+
+    try:
+        content = PID_FILE.read_text(encoding="utf-8").strip()
+        if not content:
+            return {}
+        data = json.loads(content)
+        if isinstance(data, dict):
+            clean: Dict[str, int] = {}
+            for key, value in data.items():
+                try:
+                    clean[key] = int(value)
+                except (TypeError, ValueError):
+                    continue
+            return clean
+    except json.JSONDecodeError:
+        # 舊格式僅保存單個 PID
         try:
-            with open(PID_FILE, "r") as f:
-                pid = int(f.read().strip())
-            # 检查进程是否还在运行
-            try:
-                os.kill(pid, 0)  # 发送信号0检查进程是否存在
-                return pid
-            except (OSError, ProcessLookupError):
-                # 进程不存在，删除过期的PID文件
-                PID_FILE.unlink()
-                return None
-        except (ValueError, FileNotFoundError):
-            return None
+            legacy_pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+            return {"legacy": legacy_pid}
+        except (ValueError, OSError):
+            return {}
+    except OSError:
+        return {}
+    return {}
+
+
+def save_pid_map(pid_map: Dict[str, int]) -> None:
+    """保存 PID 映射（空映射則刪除文件）"""
+    if pid_map:
+        PID_FILE.write_text(
+            json.dumps(pid_map, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+    else:
+        try:
+            PID_FILE.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def set_worker_pid(profile_name: str, pid: int) -> None:
+    """記錄指定 profile 的 PID"""
+    pid_map = load_pid_map()
+    pid_map[profile_name] = pid
+    save_pid_map(pid_map)
+
+
+def remove_worker_pid(profile_name: str) -> None:
+    """清理指定 profile 的 PID"""
+    pid_map = load_pid_map()
+    if profile_name in pid_map:
+        pid_map.pop(profile_name, None)
+        save_pid_map(pid_map)
+
+
+def is_pid_active(pid: int) -> bool:
+    """檢查 PID 是否仍在運行"""
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, ProcessLookupError):
+        return False
+
+
+def find_pid_by_hostname(hostname: str) -> Optional[int]:
+    """透過節點名稱尋找 Celery 進程（當 PID 文件缺失時）"""
+    try:
+        result = subprocess.run(
+            ["pgrep", "-f", hostname],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return None
+
+    if result.returncode != 0:
+        return None
+
+    line = result.stdout.strip().splitlines()
+    if not line:
+        return None
+
+    try:
+        return int(line[0])
+    except ValueError:
+        return None
+
+
+def get_worker_pid(profile_name: str) -> Optional[int]:
+    """獲取 profile 對應的 PID，順便清理失效記錄"""
+    pid_map = load_pid_map()
+    pid = pid_map.get(profile_name)
+
+    if pid and is_pid_active(pid):
+        return pid
+
+    # 清理失效 PID
+    if pid:
+        pid_map.pop(profile_name, None)
+        save_pid_map(pid_map)
+
+    profile = WORKER_PROFILES.get(profile_name)
+    if profile:
+        fallback_pid = find_pid_by_hostname(profile.hostname)
+        if fallback_pid:
+            set_worker_pid(profile_name, fallback_pid)
+            return fallback_pid
+
     return None
 
 
-def is_worker_running():
-    """检查worker是否正在运行"""
-    pid = get_worker_pid()
-    if pid:
-        return True
-
-    # 也可以通过进程名检查
-    try:
-        result = subprocess.run(
-            ["pgrep", "-f", "celery.*worker"], capture_output=True, text=True
-        )
-        return result.returncode == 0 and result.stdout.strip()
-    except FileNotFoundError:
-        # pgrep命令不存在时的备用方法
-        try:
-            result = subprocess.run(["ps", "aux"], capture_output=True, text=True)
-            return "celery" in result.stdout and "worker" in result.stdout
-        except Exception:
-            return False
+def is_worker_running(profile_name: str) -> bool:
+    """判斷指定 profile 的 worker 是否運行"""
+    return get_worker_pid(profile_name) is not None
 
 
-def start_worker(daemon_mode=False):
-    """启动Celery Worker"""
+def resolve_profiles(target: Optional[str], include_unknown: bool) -> List[str]:
+    """根據使用者輸入決定要操作的 profile 列表"""
+    if target and target != "all":
+        return [target]
+
+    names = list(WORKER_PROFILES.keys())
+    if include_unknown:
+        pid_map = load_pid_map()
+        for extra in pid_map.keys():
+            if extra not in WORKER_PROFILES and extra not in names:
+                names.append(extra)
+    return names
+
+
+def start_worker(profiles: List[str], daemon_mode: bool = False) -> bool:
+    """啟動多個 profile 的 Worker"""
+    if not profiles:
+        print("⚠️  未指定任何 profile，無需啟動")
+        return False
+
     if not check_venv():
         return False
 
-    if is_worker_running():
-        print("⚠️  Celery Worker 已在运行")
-        if not daemon_mode:
-            status_worker()
-        return True
-
-    print("🚀 正在启动 Celery Worker...")
-    print(f"📁 项目路径: {PROJECT_ROOT}")
-
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
     use_uv = check_uv_available()
-    if use_uv:
-        print("🐍 使用uv工具运行")
-    else:
-        print(f"🐍 虚拟环境: {VENV_PATH}")
 
-    if daemon_mode:
-        print("⚡ 后台模式启动")
+    print("🚀 正在啟動 Celery Worker ...")
+    print(f"📁 專案路徑: {PROJECT_ROOT}")
+    print(f"📄 PID 記錄: {PID_FILE}")
+    print(f"🐍 運行方式: {'uv run' if use_uv else VENV_PYTHON}")
     print("-" * 60)
 
+    overall_success = True
+    for name in profiles:
+        profile = WORKER_PROFILES.get(name)
+        if not profile:
+            print(f"⚠️  未知的 profile: {name}，略過")
+            overall_success = False
+            continue
+
+        if is_worker_running(name):
+            print(f"ℹ️  {name} worker 已在運行，跳過啟動")
+            continue
+
+        success = start_single_worker(profile, use_uv, daemon_mode)
+        overall_success = overall_success and success
+
+    return overall_success
+
+
+def start_single_worker(profile: WorkerProfile, use_uv: bool, daemon_mode: bool) -> bool:
+    """啟動單個 worker profile"""
+    log_file = profile.log_file
+    hostname = profile.hostname
+
+    if use_uv:
+        worker_cmd = [
+            "uv",
+            "run",
+            "celery",
+            "-A",
+            CELERY_APP,
+            "worker",
+        ]
+    else:
+        worker_cmd = [
+            str(VENV_PYTHON),
+            "-m",
+            "celery",
+            "-A",
+            CELERY_APP,
+            "worker",
+        ]
+
+    worker_cmd.extend(
+        [
+            "--loglevel=info",
+            f"--concurrency={profile.concurrency}",
+            f"--queues={','.join(profile.queues)}",
+            f"--hostname={hostname}",
+            f"--max-tasks-per-child={profile.max_tasks_per_child}",
+        ]
+    )
+
+    if profile.prefetch_multiplier is not None:
+        worker_cmd.append(f"--prefetch-multiplier={profile.prefetch_multiplier}")
+    if profile.soft_time_limit is not None:
+        worker_cmd.append(f"--soft-time-limit={profile.soft_time_limit}")
+    if profile.time_limit is not None:
+        worker_cmd.append(f"--time-limit={profile.time_limit}")
+
+    cmd = ["nohup", *worker_cmd]
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(PROJECT_ROOT)
+
+    print(f"🧩 Profile: {profile.name} | {profile.description}")
+    print(f"   📋 命令: {' '.join(worker_cmd)}")
+    print(f"   📄 日誌: {log_file}")
+
     try:
-        # 创建logs目录
-        logs_dir = PROJECT_ROOT / "storage/logs"
-        logs_dir.mkdir(exist_ok=True)
-
-        # 设置日志文件路径
-        log_file = logs_dir / "worker.log"
-
-        # 构建启动命令
-        if use_uv:
-            # 使用uv运行
-            cmd = [
-                "nohup",
-                "uv",
-                "run",
-                "celery",
-                "-A",
-                "app.tasks.celery_app",
-                "worker",
-                "--loglevel=info",
-                "--concurrency=4",
-                "--queues=document_processing,knowledge_extraction,translation,postprocessing",
-                f"--hostname=worker@{os.uname().nodename}",
-                "--max-tasks-per-child=1000",
-            ]
-        else:
-            # 使用虚拟环境
-            cmd = [
-                "nohup",
-                str(VENV_PYTHON),
-                "-m",
-                "celery",
-                "-A",
-                "app.tasks.celery_app",
-                "worker",
-                "--loglevel=info",
-                "--concurrency=4",
-                "--queues=document_processing,knowledge_extraction,translation,postprocessing",
-                f"--hostname=worker@{os.uname().nodename}",
-                "--max-tasks-per-child=1000",
-            ]
-
-        # 设置环境变量
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(PROJECT_ROOT)
-
-        print(f"📋 启动命令: {' '.join(cmd[1:])}")  # 显示命令（不包含nohup）
-        print(f"📄 日志文件: {log_file}")
-
-        # 使用nohup启动worker进程，重定向输出到日志文件
-        with open(log_file, "a") as log_f:
+        with open(log_file, "a", encoding="utf-8") as log_f:
             process = subprocess.Popen(
                 cmd,
                 cwd=PROJECT_ROOT,
                 env=env,
                 stdout=log_f,
                 stderr=subprocess.STDOUT,
-                start_new_session=True,  # 创建新会话，脱离终端
+                start_new_session=True,
             )
-
-            # 保存PID到文件
-            with open(PID_FILE, "w") as pid_f:
-                pid_f.write(str(process.pid))
-
-        print("✅ Celery Worker 已启动为后台进程!")
-        print(f"📋 进程ID: {process.pid}")
-        print(f"📁 PID文件: {PID_FILE}")
-        print(f"📄 日志文件: {log_file}")
-
-        if daemon_mode:
-            # 后台模式：简化输出，快速返回
-            print("🌟 Worker将持续在后台运行，即使退出终端也不会停止")
-            return True
-        else:
-            # 正常模式：等待验证
-            print("🔄 等待Worker就绪...")
-
-            # 等待进程启动并验证
-            for i in range(15):  # 等待最多15秒
-                time.sleep(1)
-                if is_worker_running():
-                    print("✅ Celery Worker 启动成功并运行中!")
-                    print("\n💡 使用以下命令管理worker:")
-                    print("  python scripts/run_worker.py status  # 查看状态")
-                    print("  python scripts/run_worker.py stop    # 停止worker")
-                    print("  python scripts/run_worker.py logs    # 查看日志")
-                    print("\n🌟 Worker将持续在后台运行，即使退出终端也不会停止")
-                    return True
-                print(f"⏳ 启动中... ({i + 1}/15)")
-
-            print("⚠️  Worker启动超时，请检查日志文件")
-            print(f"📄 日志位置: {log_file}")
-            return False
-
-    except Exception as e:
-        print(f"❌ 启动Worker时发生错误: {e}")
+        set_worker_pid(profile.name, process.pid)
+    except OSError as exc:
+        print(f"❌ 無法啟動 {profile.name} worker: {exc}")
         return False
 
+    print(f"   ✅ 已啟動，PID: {process.pid}")
 
-def stop_worker():
-    """停止Celery Worker"""
-    if not is_worker_running():
-        print("ℹ️  Celery Worker 未在运行")
+    if daemon_mode:
+        print("   🌙 daemon 模式，跳過啟動驗證")
         return True
 
-    print("⏹️  正在停止 Celery Worker...")
-
-    pid = get_worker_pid()
-    if pid:
-        try:
-            # 先尝试优雅停止 (SIGTERM)
-            print(f"📋 向进程 {pid} 发送SIGTERM信号...")
-            os.kill(pid, signal.SIGTERM)
-
-            # 等待进程停止
-            for i in range(10):  # 最多等待10秒
-                time.sleep(1)
-                try:
-                    os.kill(pid, 0)  # 检查进程是否还存在
-                except (OSError, ProcessLookupError):
-                    # 进程已停止
-                    if PID_FILE.exists():
-                        PID_FILE.unlink()
-                    print("✅ Celery Worker 已成功停止")
-                    return True
-                print(f"⏳ 等待进程停止... ({i + 1}/10)")
-
-            # 如果优雅停止失败，强制停止
-            print("⚠️  优雅停止超时，强制停止进程...")
-            os.kill(pid, signal.SIGKILL)
-            time.sleep(1)
-
-            if PID_FILE.exists():
-                PID_FILE.unlink()
-            print("✅ Celery Worker 已强制停止")
+    for i in range(15):
+        time.sleep(1)
+        if is_worker_running(profile.name):
+            print("   🟢 啟動完成，開始處理任務")
             return True
+        print(f"   ⏳ 等待中的 {i + 1}/15 ...")
 
-        except (OSError, ProcessLookupError) as e:
-            print(f"❌ 停止进程时出错: {e}")
-            # 清理PID文件
-            if PID_FILE.exists():
-                PID_FILE.unlink()
-            return False
-    else:
-        # 没有PID文件，尝试通过pkill停止
-        try:
-            subprocess.run(["pkill", "-f", "celery.*worker"], check=False)
-            print("✅ Celery Worker 已停止")
-            return True
-        except FileNotFoundError:
-            print("❌ 无法找到pkill命令")
-            return False
+    print(f"   ⚠️  {profile.name} 啟動超時，請檢查日誌")
+    return False
 
 
-def restart_worker():
-    """重启Celery Worker"""
-    print("🔄 正在重启 Celery Worker...")
-    stop_worker()
-    time.sleep(2)
-    return start_worker()
+def stop_worker(profiles: List[str]) -> bool:
+    """停止多個 profile"""
+    if not profiles:
+        print("ℹ️  無需停止，沒有匹配的 profile")
+        return True
+
+    overall = True
+    for name in profiles:
+        success = stop_single_worker(name)
+        overall = overall and success
+    return overall
 
 
-def status_worker():
-    """查看Worker状态"""
-    print("📊 Celery Worker 状态:")
-    print("-" * 40)
+def stop_single_worker(profile_name: str) -> bool:
+    """停止指定 profile"""
+    pid = get_worker_pid(profile_name)
+    profile = WORKER_PROFILES.get(profile_name)
+    display_name = f"{profile_name} ({profile.description})" if profile else profile_name
 
-    if is_worker_running():
-        pid = get_worker_pid()
-        print("🟢 状态: 运行中")
-        if pid:
-            print(f"📋 进程ID: {pid}")
-            print(f"📁 PID文件: {PID_FILE}")
+    if not pid:
+        print(f"ℹ️  {display_name} worker 未在運行")
+        return True
 
-        # 显示日志文件信息
-        log_file = PROJECT_ROOT / "logs" / "worker.log"
-        if log_file.exists():
-            print(f"📄 日志文件: {log_file}")
-            file_size = log_file.stat().st_size
-            print(f"📏 日志大小: {file_size:,} bytes")
-
-        # 尝试获取更详细的进程信息
-        try:
-            result = subprocess.run(
-                ["ps", "-p", str(pid), "-o", "pid,ppid,cmd,etime"],
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode == 0:
-                print("\n进程信息:")
-                print(result.stdout)
-        except Exception:
-            pass
-
-    else:
-        print("🔴 状态: 未运行")
-        if PID_FILE.exists():
-            print(f"⚠️  发现孤立的PID文件: {PID_FILE}")
-
-
-def show_logs():
-    """显示Worker日志"""
-    log_file = PROJECT_ROOT / "logs" / "worker.log"
-    if not log_file.exists():
-        print(f"❌ 日志文件不存在: {log_file}")
-        return
-
-    print(f"📄 显示最近50行日志 ({log_file}):")
-    print("=" * 60)
+    print(f"⏹️  正在停止 {display_name} worker (PID {pid})")
 
     try:
-        with open(log_file, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-            # 显示最后50行
-            for line in lines[-50:]:
-                print(line.rstrip())
-    except Exception as e:
-        print(f"❌ 读取日志文件失败: {e}")
+        os.kill(pid, signal.SIGTERM)
+    except (OSError, ProcessLookupError) as exc:
+        print(f"⚠️  無法發送 SIGTERM: {exc}，直接清理 PID")
+        remove_worker_pid(profile_name)
+        return False
+
+    for i in range(10):
+        time.sleep(1)
+        if not is_pid_active(pid):
+            remove_worker_pid(profile_name)
+            print("✅ 已優雅停止")
+            return True
+        print(f"   ⏳ 等待進程結束 ({i + 1}/10)")
+
+    try:
+        print("⚠️  優雅停止超時，發送 SIGKILL")
+        os.kill(pid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        pass
+
+    remove_worker_pid(profile_name)
+    print("✅ 已強制停止")
+    return True
 
 
-def main():
-    """主函数"""
-    parser = argparse.ArgumentParser(description="Celery Worker 管理脚本")
+def restart_worker(
+    stop_profiles: List[str], start_profiles: List[str], daemon_mode: bool
+) -> bool:
+    """重啟指定 profile"""
+    stop_success = stop_worker(stop_profiles)
+    time.sleep(2)
+    start_success = start_worker(
+        [p for p in start_profiles if p in WORKER_PROFILES],
+        daemon_mode=daemon_mode,
+    )
+    return stop_success and start_success
+
+
+def get_log_file(profile_name: str) -> Path:
+    """取得 profile 對應的日誌路徑"""
+    profile = WORKER_PROFILES.get(profile_name)
+    if profile:
+        return profile.log_file
+    # 兼容舊版單 worker 日誌
+    if profile_name == "legacy":
+        return LOGS_DIR / "worker.log"
+    return LOGS_DIR / f"worker_{profile_name}.log"
+
+
+def status_worker(profiles: List[str]) -> None:
+    """顯示 worker 狀態"""
+    print("📊 Celery Worker 狀態總覽")
+    print("-" * 60)
+    if not profiles:
+        print("ℹ️  沒有可顯示的 profile")
+        return
+
+    for name in profiles:
+        profile = WORKER_PROFILES.get(name)
+        pid = get_worker_pid(name)
+        print(f"🔸 Profile: {name} ({profile.description if profile else '歷史進程'})")
+        if pid:
+            print("   🟢 狀態: 運行中")
+            print(f"   📋 PID: {pid}")
+            log_file = get_log_file(name)
+            print(f"   📄 日誌: {log_file}")
+            if profile:
+                print(f"   🎯 隊列: {', '.join(profile.queues)}")
+                print(f"   👥 併發: {profile.concurrency}")
+            try:
+                result = subprocess.run(
+                    ["ps", "-p", str(pid), "-o", "pid,ppid,cmd,etime"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if result.returncode == 0 and result.stdout.strip():
+                    print(result.stdout.strip())
+            except Exception:
+                pass
+        else:
+            print("   🔴 狀態: 未運行")
+
+        print("-" * 60)
+
+
+def show_logs(profiles: List[str]) -> None:
+    """展示各 profile 的最近日誌"""
+    if not profiles:
+        print("ℹ️  沒有可顯示的 profile")
+        return
+
+    for name in profiles:
+        log_file = get_log_file(name)
+        print(f"📄 {name} 日誌 ({log_file}) - 最近 50 行")
+        print("=" * 60)
+        if not log_file.exists():
+            print("❌ 日誌文件不存在")
+            print("=" * 60)
+            continue
+
+        try:
+            with open(log_file, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+        except OSError as exc:
+            print(f"❌ 無法讀取日誌: {exc}")
+            print("=" * 60)
+            continue
+
+        for line in lines[-50:]:
+            print(line.rstrip())
+        print("=" * 60)
+
+
+def main() -> None:
+    """命令列入口"""
+    parser = argparse.ArgumentParser(description="Celery Worker 管理腳本")
     parser.add_argument(
         "action",
         choices=["start", "stop", "restart", "status", "logs"],
-        help="要执行的操作",
+        help="要執行的動作",
     )
     parser.add_argument(
-        "--daemon", action="store_true", help="后台模式启动，跳过验证等待"
+        "--daemon",
+        action="store_true",
+        help="後台啟動，不等待 worker 檢查（僅 start/restart 使用）",
     )
-
+    parser.add_argument(
+        "--profile",
+        choices=["all", *WORKER_PROFILES.keys()],
+        default="all",
+        help="指定要操作的 worker profile",
+    )
     args = parser.parse_args()
 
     print("🔧 Celery Worker 管理工具")
-    print(f"📁 项目路径: {PROJECT_ROOT}")
+    print(f"📁 專案路徑: {PROJECT_ROOT}")
     print("=" * 60)
 
     if args.action == "start":
-        success = start_worker(daemon_mode=args.daemon)
+        profiles = resolve_profiles(args.profile, include_unknown=False)
+        success = start_worker(profiles, daemon_mode=args.daemon)
         sys.exit(0 if success else 1)
 
-    elif args.action == "stop":
-        success = stop_worker()
+    if args.action == "stop":
+        profiles = resolve_profiles(args.profile, include_unknown=True)
+        success = stop_worker(profiles)
         sys.exit(0 if success else 1)
 
-    elif args.action == "restart":
-        success = restart_worker()
+    if args.action == "restart":
+        stop_profiles = resolve_profiles(args.profile, include_unknown=True)
+        start_profiles = resolve_profiles(args.profile, include_unknown=False)
+        success = restart_worker(
+            stop_profiles, start_profiles, daemon_mode=args.daemon
+        )
         sys.exit(0 if success else 1)
 
-    elif args.action == "status":
-        status_worker()
+    if args.action == "status":
+        profiles = resolve_profiles(args.profile, include_unknown=True)
+        status_worker(profiles)
+        return
 
-    elif args.action == "logs":
-        show_logs()
+    if args.action == "logs":
+        profiles = resolve_profiles(args.profile, include_unknown=True)
+        show_logs(profiles)
+        return
 
 
 if __name__ == "__main__":
