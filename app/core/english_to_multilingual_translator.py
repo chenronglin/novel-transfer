@@ -33,30 +33,35 @@ class EnglishToMultilingualTranslator:
                 "country_adjective": "德国",
                 "reader_description": "德语读者",
                 "code": "de-DE",
+                "specific_instruction": '- 在翻译时优先构建严谨的句子框架，以避免英语直译造成的语序混乱或不协调感；- 利用复合词的灵活性来浓缩描述，增强叙述的紧凑性和神秘深度；- 注意性别和格的精确匹配，以保持德语的逻辑精确性，避免模糊；- 对话中融入区域性口语变体，但始终确保动词位置的规则性；- 通过从句嵌套构建渐进悬念，但控制嵌套深度以防阅读疲劳；- 对话用»«引导，不要用""。',
             },
             "fr": {
                 "name": "法语",
                 "country_adjective": "法国",
                 "reader_description": "法语读者",
                 "code": "fr-FR",
+                "specific_instruction": '- 在翻译时注重形态和谐，避免英语的简略导致的不协调；- 利用法语的连词丰富性来营造流畅的叙述链条，增强狼人主题的感性神秘感；- 同时通过拟人化和抽象表达转化英语的直接描述为更诗意的张力。- 注意介词的精确选择，以反映细微的情感 nuance；- 对话中融入口语缩写和省略，但保持动词一致性；- 对话用—引导，不要用""。',
             },
             "it": {
                 "name": "意大利语",
                 "country_adjective": "意大利",
                 "reader_description": "意大利语读者",
                 "code": "it-IT",
+                "specific_instruction": '- 在翻译时强调变位的生动性，避免英语的静态表达导致的单调；- 利用意大利语的元音和谐和重复结构来注入节奏感，增强狼人主题的激情张力；- 同时通过灵活的从句连接营造情感层层递进的戏剧效果；- 注意区域性词汇变体，以反映角色多样性，但保持整体的语音流畅；- 对话中融入感叹和省略主语的口语习惯，以适应意大利读者的叙述偏好；- 对话用«»引导，不要用""。',
             },
             "es": {
                 "name": "西班牙语",
                 "country_adjective": "西班牙",
                 "reader_description": "西班牙语读者",
                 "code": "es-ES",
+                "specific_instruction": '- 翻译时优先选择合适的动词形式，避免英语的模糊导致的情感失真；- 利用西班牙语的副词和连接词多样性来维持叙述的动态流畅；- 通过前置宾语结构注入直接的张力冲击；- 注意拉美 vs. 欧洲变体的口语差异，以匹配读者语境，但确保形态的一致性；- 对话中融入习语和缩写，以适应西班牙读者对亲切活力的期待。- 对话用—引导，不要用""。',
             },
             "pt": {
                 "name": "葡萄牙语",
                 "country_adjective": "葡萄牙",
                 "reader_description": "葡萄牙语读者",
                 "code": "pt-PT",
+                "specific_instruction": '- 在翻译时注重语音旋律的和谐，避免英语的硬朗导致的生涩；- 利用葡萄牙语的重复和缩写形式来注入温暖的口语韵味；- 通过“que”从句的柔和连接营造情感的渐进深度；- 注意变体的选择，以匹配读者亲和力，但保持语法一致；- 对话用—引导，不要用""。',
             },
         }
 
@@ -83,10 +88,14 @@ class EnglishToMultilingualTranslator:
         Returns:
             Dict[str, Any]: 翻译结果，包含多个阶段的结果
         """
-        logger.info(f"开始翻译章节 {chapter_number} 到 {target_language}，项目ID: {project_id}")
+        logger.info(
+            f"开始翻译章节 {chapter_number} 到 {target_language}，项目ID: {project_id}"
+        )
 
         try:
-            chapter = await Chapter.get(project_id=project_id, chapter_number=chapter_number)
+            chapter = await Chapter.get(
+                project_id=project_id, chapter_number=chapter_number
+            )
 
             # 步骤1: 第一轮翻译（直接使用章节的英文原文）
             first_translation = await self._first_round_translation(
@@ -99,7 +108,9 @@ class EnglishToMultilingualTranslator:
 
             # 立即检查第一轮翻译质量
             original_length = len(chapter.original_text)
-            first_translation_length = len(first_translation.strip()) if first_translation else 0
+            first_translation_length = (
+                len(first_translation.strip()) if first_translation else 0
+            )
 
             # 如果翻译结果为空或长度低于原文的10%，判断为翻译失败
             translation_failed = False
@@ -107,12 +118,18 @@ class EnglishToMultilingualTranslator:
                 logger.error("第一轮翻译结果为空，判断为翻译失败")
                 translation_failed = True
             elif first_translation_length < original_length * 0.1:
-                logger.error(f"第一轮翻译长度({first_translation_length})低于原文长度({original_length})的10%，判断为翻译失败")
+                logger.error(
+                    f"第一轮翻译长度({first_translation_length})低于原文长度({original_length})的10%，判断为翻译失败"
+                )
                 translation_failed = True
 
             # 立即保存第一轮翻译结果
-            chapter_obj = await Chapter.get(project_id=project_id, chapter_number=chapter_number)
-            translation_status = "failed" if translation_failed else "first_round_completed"
+            chapter_obj = await Chapter.get(
+                project_id=project_id, chapter_number=chapter_number
+            )
+            translation_status = (
+                "failed" if translation_failed else "first_round_completed"
+            )
 
             translation_record = await self._save_translation_result(
                 chapter_id=chapter_obj.id,
@@ -164,18 +181,24 @@ class EnglishToMultilingualTranslator:
                     )
 
                 except Exception as opt_error:
-                    logger.warning(f"第二轮优化失败，使用第一轮翻译结果: {str(opt_error)}")
+                    logger.warning(
+                        f"第二轮优化失败，使用第一轮翻译结果: {str(opt_error)}"
+                    )
                     result["final_translation"] = first_translation
             else:
                 result["final_translation"] = first_translation
                 # 更新翻译记录状态为已完成
-                await self._finalize_translation_record(translation_record.id, first_translation)
+                await self._finalize_translation_record(
+                    translation_record.id, first_translation
+                )
 
             logger.info(f"章节 {chapter_number} 翻译到 {target_language} 完成")
             return result
 
         except Exception as e:
-            logger.error(f"翻译章节 {chapter_number} 到 {target_language} 失败: {str(e)}")
+            logger.error(
+                f"翻译章节 {chapter_number} 到 {target_language} 失败: {str(e)}"
+            )
             raise Exception(f"翻译失败: {str(e)}")
 
     async def _first_round_translation(
@@ -213,7 +236,7 @@ class EnglishToMultilingualTranslator:
                 "english_text": english_text,
                 "target_language": lang_info["code"],
                 "target_language_name": lang_info["name"],
-                "specific_instruction": f"使用地道自然的{lang_info['name']}表达。",
+                "specific_instruction": lang_info["specific_instruction"],
                 "genre": self.genre,
             }
 
@@ -320,7 +343,9 @@ class EnglishToMultilingualTranslator:
         Returns:
             Translation: 保存的翻译记录
         """
-        logger.info(f"保存翻译结果到数据库，章节ID: {chapter_id}, 目标语言: {target_language}, 状态: {status}")
+        logger.info(
+            f"保存翻译结果到数据库，章节ID: {chapter_id}, 目标语言: {target_language}, 状态: {status}"
+        )
 
         try:
             # 使用 get_or_create 原子操作，避免并发插入冲突
@@ -333,7 +358,7 @@ class EnglishToMultilingualTranslator:
                     "translated_text": final_translation,
                     "translation_model": ai_model,
                     "status": status,
-                }
+                },
             )
 
             if not created:
