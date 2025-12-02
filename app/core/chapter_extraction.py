@@ -72,7 +72,9 @@ class ChapterSummaryAndCharactersExtractor:
                 chapters = []
                 for chapter_id in chapter_ids:
                     try:
-                        chapter = await Chapter.get(id=chapter_id, project_id=project_id)
+                        chapter = await Chapter.get(
+                            id=chapter_id, project_id=project_id
+                        )
                         chapters.append(chapter)
                     except Exception:
                         logger.warning(f"章节 {chapter_id} 不存在，跳过")
@@ -81,7 +83,11 @@ class ChapterSummaryAndCharactersExtractor:
                 chapters.sort(key=lambda x: x.chapter_number)
             else:
                 # 获取所有章节
-                chapters = await Chapter.filter(project_id=project_id).order_by("chapter_number").all()
+                chapters = (
+                    await Chapter.filter(project_id=project_id)
+                    .order_by("chapter_number")
+                    .all()
+                )
 
             if not chapters:
                 raise Exception(f"项目 {project_id} 没有找到章节数据")
@@ -98,47 +104,78 @@ class ChapterSummaryAndCharactersExtractor:
             updated_chapters = []  # 存储更新过的章节
             saved_characters_count = 0  # 保存的角色计数
             saved_terminologies_count = 0  # 保存的术语计数
+            failed_chapters: List[int] = []  # 记录失败的章节
 
             for index, chapter in enumerate(chapters):
                 chapter_num = chapter.chapter_number
+                progress = 20.0 + (60.0 * index / total_chapters)
 
-                if progress_callback:
-                    progress = 20.0 + (60.0 * index / total_chapters)
-                    await progress_callback(progress, f"处理第 {chapter_num} 章")
+                try:
+                    if progress_callback:
+                        await progress_callback(progress, f"处理第 {chapter_num} 章")
 
-                # 检查缓存
-                cache_file = self._get_chapter_cache_file_path(project_id, chapter_num)
-                chapter_result = None
-
-                if self.cache_enabled and not force_re_extract and os.path.exists(cache_file):
-                    logger.info(f"从缓存加载第 {chapter_num} 章数据")
-                    chapter_result = self._load_from_cache(cache_file)
-
-                if not chapter_result:
-                    # 提取章节摘要和人物
-                    if not chapter.original_text:
-                        logger.warning(f"第 {chapter_num} 章内容为空，跳过处理")
-                        continue
-
-                    chapter_result = await self._extract_chapter_summary_and_characters(
-                        chapter.original_text,
-                        chapter_num,
-                        chapter.title,
-                        ai_model,
-                        temperature,
+                    # 检查缓存
+                    cache_file = self._get_chapter_cache_file_path(
+                        project_id, chapter_num
                     )
+                    chapter_result = None
 
-                    # 保存到缓存
-                    if self.cache_enabled:
-                        self._save_to_cache(cache_file, chapter_result)
+                    if (
+                        self.cache_enabled
+                        and not force_re_extract
+                        and os.path.exists(cache_file)
+                    ):
+                        logger.info(f"从缓存加载第 {chapter_num} 章数据")
+                        chapter_result = self._load_from_cache(cache_file)
 
-                # 处理提取结果
-                if chapter_result:
-                    # 立即保存角色和术语到数据库
-                    char_count, term_count = await self._process_and_save_chapter_result(project_id, chapter, chapter_result, extracted_characters, extracted_terminologies)
-                    saved_characters_count += char_count
-                    saved_terminologies_count += term_count
-                    updated_chapters.append(chapter)
+                    if not chapter_result:
+                        # 提取章节摘要和人物
+                        if not chapter.original_text:
+                            logger.warning(f"第 {chapter_num} 章内容为空，跳过处理")
+                            continue
+
+                        chapter_result = (
+                            await self._extract_chapter_summary_and_characters(
+                                chapter.original_text,
+                                chapter_num,
+                                chapter.title,
+                                ai_model,
+                                temperature,
+                            )
+                        )
+
+                        # 保存到缓存
+                        if self.cache_enabled:
+                            self._save_to_cache(cache_file, chapter_result)
+
+                    # 处理提取结果
+                    if chapter_result:
+                        # 立即保存角色和术语到数据库
+                        (
+                            char_count,
+                            term_count,
+                        ) = await self._process_and_save_chapter_result(
+                            project_id,
+                            chapter,
+                            chapter_result,
+                            extracted_characters,
+                            extracted_terminologies,
+                        )
+                        saved_characters_count += char_count
+                        saved_terminologies_count += term_count
+                        updated_chapters.append(chapter)
+
+                except Exception as chapter_error:
+                    failed_chapters.append(chapter_num)
+                    logger.error(
+                        f"第 {chapter_num} 章处理失败，已跳过: {chapter_error}",
+                        exc_info=True,
+                    )
+                    if progress_callback:
+                        await progress_callback(
+                            progress, f"第 {chapter_num} 章处理失败，已跳过"
+                        )
+                    continue
 
             if progress_callback:
                 await progress_callback(85.0, "保存提取结果到数据库")
@@ -154,6 +191,7 @@ class ChapterSummaryAndCharactersExtractor:
                 "status": "completed",
                 "task_type": "chapter_summary_and_characters_extraction",
                 "chapters_updated": [ch.chapter_number for ch in updated_chapters],
+                "chapters_failed": failed_chapters,
                 "characters_saved": list(extracted_characters.keys()),
                 "terminologies_saved": list(extracted_terminologies.keys()),
             }
@@ -167,7 +205,9 @@ class ChapterSummaryAndCharactersExtractor:
         from app.config import settings
 
         cache_dir = settings.cache_path
-        return os.path.join(cache_dir, f"{project_id}_chapter_{chapter_num}_summary.json")
+        return os.path.join(
+            cache_dir, f"{project_id}_chapter_{chapter_num}_summary.json"
+        )
 
     def _load_from_cache(self, cache_file: str) -> Optional[Dict[str, Any]]:
         """从缓存加载数据"""
@@ -196,7 +236,7 @@ class ChapterSummaryAndCharactersExtractor:
         chapter_text: str,
         chapter_num: int,
         chapter_title: Optional[str] = None,
-        ai_model: str = "gpt-5-mini",
+        ai_model: str = "x-ai/grok-4-fast",
         temperature: float = 0.3,
     ) -> Dict[str, Any]:
         """使用AI服务提取章节摘要和人物信息"""
@@ -253,7 +293,9 @@ class ChapterSummaryAndCharactersExtractor:
 
         for char_name, char_info in chapter_characters.items():
             # 立即保存角色到数据库（如果不存在）
-            if await self._save_character_if_not_exists(project_id, char_name, char_info, chapter.chapter_number):
+            if await self._save_character_if_not_exists(
+                project_id, char_name, char_info, chapter.chapter_number
+            ):
                 saved_characters_count += 1
                 extracted_characters[char_name] = char_info
 
@@ -263,7 +305,9 @@ class ChapterSummaryAndCharactersExtractor:
 
         for term, translation in chapter_terminologies.items():
             # 立即保存术语到数据库（如果不存在）
-            if await self._save_terminology_if_not_exists(project_id, term, translation):
+            if await self._save_terminology_if_not_exists(
+                project_id, term, translation
+            ):
                 saved_terminologies_count += 1
                 extracted_terminologies[term] = translation
 
@@ -272,7 +316,13 @@ class ChapterSummaryAndCharactersExtractor:
 
         return saved_characters_count, saved_terminologies_count
 
-    async def _save_character_if_not_exists(self, project_id: str, char_name: str, char_info: Dict[str, Any], first_appearance_chapter: int) -> bool:
+    async def _save_character_if_not_exists(
+        self,
+        project_id: str,
+        char_name: str,
+        char_info: Dict[str, Any],
+        first_appearance_chapter: int,
+    ) -> bool:
         """
         保存角色到数据库（使用原子操作，如果name相同则忽略）
         同时处理别名，将别名的zh和en作为独立角色记录保存
@@ -284,7 +334,11 @@ class ChapterSummaryAndCharactersExtractor:
             created_count = 0
 
             # 使用 get_or_create 原子操作创建主角色
-            notes_info = {"role": char_info.get("role", "次要角色"), "aliases": char_info.get("aliases", []), "type": "main_character"}
+            notes_info = {
+                "role": char_info.get("role", "次要角色"),
+                "aliases": char_info.get("aliases", []),
+                "type": "main_character",
+            }
 
             character, created = await Character.get_or_create(
                 project_id=project_id,
@@ -293,7 +347,7 @@ class ChapterSummaryAndCharactersExtractor:
                     "translation": char_info.get("english_name", ""),
                     "first_appearance_chapter": first_appearance_chapter,
                     "notes": str(notes_info),
-                }
+                },
             )
 
             if created:
@@ -312,7 +366,11 @@ class ChapterSummaryAndCharactersExtractor:
 
                         # 保存中文别名作为角色（如果不为空且不重复）
                         if zh_name and zh_name != char_name:
-                            alias_notes = {"type": "alias", "original_character": char_name, "alias_info": alias}
+                            alias_notes = {
+                                "type": "alias",
+                                "original_character": char_name,
+                                "alias_info": alias,
+                            }
 
                             alias_char, alias_created = await Character.get_or_create(
                                 project_id=project_id,
@@ -321,7 +379,7 @@ class ChapterSummaryAndCharactersExtractor:
                                     "translation": en_name,
                                     "first_appearance_chapter": first_appearance_chapter,
                                     "notes": str(alias_notes),
-                                }
+                                },
                             )
 
                             if alias_created:
@@ -336,7 +394,9 @@ class ChapterSummaryAndCharactersExtractor:
             logger.error(f"保存角色 {char_name} 失败: {str(e)}")
             return False
 
-    async def _save_terminology_if_not_exists(self, project_id: str, term: str, translation: str) -> bool:
+    async def _save_terminology_if_not_exists(
+        self, project_id: str, term: str, translation: str
+    ) -> bool:
         """
         保存术语到数据库（使用原子操作，如果term相同则忽略）
 
@@ -351,11 +411,13 @@ class ChapterSummaryAndCharactersExtractor:
                 defaults={
                     "translation": translation,
                     "description": "",  # 描述可以后续更新
-                }
+                },
             )
 
             if created:
-                logger.info(f"新创建术语: {terminology.term} -> {terminology.translation}")
+                logger.info(
+                    f"新创建术语: {terminology.term} -> {terminology.translation}"
+                )
                 return True
             else:
                 logger.info(f"术语 '{term}' 已存在，跳过创建")

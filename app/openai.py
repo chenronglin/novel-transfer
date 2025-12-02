@@ -351,6 +351,7 @@ class OpenAIService:
                 messages=messages,
                 model=model,
                 temperature=temperature,
+                response_format={"type": "json_object"},
                 operation_name="信息提取",
             )
 
